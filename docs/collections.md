@@ -44,6 +44,7 @@ When you send a request, browsercurl replaces each `{{name}}` with a value from 
 3. The collection.
 
 If a value is empty, browsercurl checks the next level. If no level has a value, browsercurl does not send the request.
+Variables work only in requests that belong to a collection. In other requests, `{{name}}` is sent as text.
 
 ## Import from Postman
 
@@ -54,9 +55,9 @@ For file uploads, the import keeps only the file names. Select the files again b
 Import warnings list these dropped parts:
 
 - Scripts
-- Unsupported body or authorization types
+- Unsupported body or authorization types, such as GraphQL and OAuth 2.0
 
-The import also drops other fields that it does not recognize.
+The import also drops other fields that it does not recognize. Path variables such as `:id` lose their value without a warning. See [Postman import limitations](limitations.md#postman-import).
 
 Requests inherit the protocol settings (`protocolProfileBehavior`) of their folders and collection. The warnings also list settings that browsercurl keeps for export but cannot apply. See [Request settings](user-guide.md#request-settings).
 
