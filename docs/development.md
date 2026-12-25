@@ -129,7 +129,7 @@ Run the cookie checks in a real, headless Firefox:
 FIREFOX_BINARY=/path/to/firefox pnpm test:firefox
 ```
 
-The default binary is the `firefox` command. The checks take about one minute. They use a new profile and a local server.
+The default binary is the `firefox` command. The checks take about two minutes. They use a new profile and a local server.
 They check that the saved cookies and the cookies of the browser stay apart, and that private windows leave nothing behind.
 Pull requests do not run these checks automatically, so run them before you change how requests or cookies work.
 

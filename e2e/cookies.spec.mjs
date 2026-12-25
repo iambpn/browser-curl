@@ -43,8 +43,9 @@ async function cookieSentTo(panel, server, host = '127.0.0.1') {
 /**
  * Browser callback for page.evaluate(): send GET requests through the real background and return their results.
  * All requests start at the same time, or one after another when isParallel is false.
+ * typedCookies holds the Cookie header to type for an origin.
  */
-async function sendDirectly({addresses, isParallel}) {
+async function sendDirectly({addresses, isParallel, typedCookies = {}}) {
   const authValues = {}
   /** Send one request through its own port, as the sidebar does. */
   function sendOne(url) {
@@ -52,8 +53,10 @@ async function sendDirectly({addresses, isParallel}) {
       const port = chrome.runtime.connect({name: 'browsercurl.http-request'})
       port.onMessage.addListener(resolve)
       const editor = {name: '', method: 'GET', url, params: [], headers: [], body: '', bodyType: 'json', authType: 'none', authValues}
+      const typedCookie = typedCookies[new URL(url).origin]
+      const headers = typedCookie ? [['Cookie', typedCookie]] : []
       port.postMessage({
-        type: 'send', id: crypto.randomUUID(), editor, request: {method: 'GET', url, headers: []}, isPrivate: false
+        type: 'send', id: crypto.randomUUID(), editor, request: {method: 'GET', url, headers}, isPrivate: false
       })
     })
   }
@@ -195,9 +198,23 @@ async function otherHosts({extension, api}) {
 }
 test('sends no credentials of the first host after a redirect to another host', otherHosts)
 
-/** Send to a host, a subdomain, and another host many times at once. Each request must carry only its own cookies. */
+/**
+ * Send to a host, a subdomain, another host, and another port many times at once.
+ * Each request must carry only its own cookies. Ports share saved cookies, so the other port gets a typed value.
+ */
 async function parallelRequests({extension, api}) {
-  const panel = await extension.openPanel()
+  const other = new TestHttpServer()
+  await other.start()
+  try {
+    await checkParallelRequests(await extension.openPanel(), api, other)
+  } finally {
+    await other.close()
+  }
+}
+test('sends only the cookies of its own host and port with parallel requests', parallelRequests)
+
+/** Send 300 requests to five addresses at once, and check the cookies that both servers received. */
+async function checkParallelRequests(panel, api, other) {
   const hosts = ['localhost', 'api.localhost', 'www.localhost', '127.0.0.1']
   const logins = hosts.map((host) => cookieUrl(withHost(api, host), '/echo', [`sid=${host}; Path=/`]))
   await panel.evaluate(sendDirectly, {addresses: logins, isParallel: false})
@@ -205,14 +222,17 @@ async function parallelRequests({extension, api}) {
   const addresses = []
   for (let round = 0; round < 60; round += 1) {
     for (const host of hosts) addresses.push(`${withHost(api, host)}/echo?round=${round}`)
+    addresses.push(`${other.origin}/echo?round=${round}`)
   }
-  const results = await panel.evaluate(sendDirectly, {addresses, isParallel: true})
+  const results = await panel.evaluate(sendDirectly, {
+    addresses, isParallel: true, typedCookies: {[other.origin]: 'sid=other-port'}
+  })
   expect(results.filter(({type}) => type !== 'response')).toEqual([])
-  expect(api.requests).toHaveLength(addresses.length)
+  expect(api.requests).toHaveLength(60 * hosts.length)
   const wrong = api.requests.filter(({headers}) => headers.cookie !== `sid=${headers.host.split(':')[0]}`)
   expect(wrong).toEqual([])
+  expect(other.requests.map(({headers}) => headers.cookie)).toEqual(Array(60).fill('sid=other-port'))
 }
-test('sends only the cookies of its own host with parallel requests', parallelRequests)
 
 /** Lose no cookie of many logins, because the browser can report the headers after the response. */
 async function manyLogins({extension, api}) {

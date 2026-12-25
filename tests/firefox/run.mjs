@@ -75,8 +75,11 @@ async function finishedRequest() {
   return error.checkVisibility() ? error.textContent : ''
 }
 
-/** Page callback: send GET requests through the background, together or one after another. */
-async function sendDirectly({addresses, isParallel}) {
+/**
+ * Page callback: send GET requests through the background, together or one after another.
+ * typedCookies holds the Cookie header to type for an origin.
+ */
+async function sendDirectly({addresses, isParallel, typedCookies = {}}) {
   const authValues = {}
   /** Send one request through its own port, as the sidebar does. */
   function sendOne(url) {
@@ -84,7 +87,9 @@ async function sendDirectly({addresses, isParallel}) {
       const port = browser.runtime.connect({name: 'browsercurl.http-request'})
       port.onMessage.addListener(resolve)
       const editor = {name: '', method: 'GET', url, params: [], headers: [], body: '', bodyType: 'json', authType: 'none', authValues}
-      const request = {method: 'GET', url, headers: []}
+      const typedCookie = typedCookies[new URL(url).origin]
+      const headers = typedCookie ? [['Cookie', typedCookie]] : []
+      const request = {method: 'GET', url, headers}
       port.postMessage({type: 'send', id: crypto.randomUUID(), editor, request, isPrivate: false})
     })
   }
@@ -334,8 +339,22 @@ async function otherHost({panel, api}) {
   assert.equal(receivedCookie(api, '/echo'), 'theirs=1')
 }
 
-/** Send to four hosts many times at once. Each request must carry only its own cookie. */
+/**
+ * Send to four hosts and another port many times at once. Each request must carry only its own cookie.
+ * Ports share saved cookies, so the other port gets a typed value.
+ */
 async function parallelRequests({panel, api}) {
+  const other = new TestHttpServer()
+  await other.start()
+  try {
+    await checkParallelRequests(panel, api, other)
+  } finally {
+    await other.close()
+  }
+}
+
+/** Send 300 requests to five addresses at once, and check the cookies that both servers received. */
+async function checkParallelRequests(panel, api, other) {
   const hosts = ['localhost', 'api.localhost', 'www.localhost', '127.0.0.1']
   const logins = hosts.map((host) => cookieUrl(withHost(api, host), '/echo', [`sid=${host}; Path=/`]))
   await panel.evaluate(sendDirectly, {addresses: logins, isParallel: false})
@@ -343,12 +362,16 @@ async function parallelRequests({panel, api}) {
   const addresses = []
   for (let round = 0; round < 60; round += 1) {
     for (const host of hosts) addresses.push(`${withHost(api, host)}/echo?round=${round}`)
+    addresses.push(`${other.origin}/echo?round=${round}`)
   }
-  const results = await panel.evaluate(sendDirectly, {addresses, isParallel: true})
+  const results = await panel.evaluate(sendDirectly, {
+    addresses, isParallel: true, typedCookies: {[other.origin]: 'sid=other-port'}
+  })
   assert.deepEqual(results.filter(({type}) => type !== 'response'), [])
-  assert.equal(api.requests.length, addresses.length)
+  assert.equal(api.requests.length, 60 * hosts.length)
   const wrong = api.requests.filter(({headers}) => headers.cookie !== `sid=${headers.host.split(':')[0]}`)
   assert.deepEqual(wrong, [])
+  assert.deepEqual(other.requests.map(({headers}) => headers.cookie), Array(60).fill('sid=other-port'))
 }
 
 /** Lose no cookie of one hundred logins. */
@@ -394,15 +417,61 @@ async function privateWindows({firefox, panel, api}) {
   assert.equal(await panel.cookieSentTo(api), 'sid=normal')
 }
 
+/** Wait up to 10 seconds until the server holds the response of a path. */
+async function held(server, path) {
+  for (let attempt = 0; attempt < 200 && !server.held.has(path); attempt += 1) await delay(50)
+  assert.ok(server.held.has(path), `The server holds no response for ${path}`)
+}
+
+/** Cancel during a later redirect step. The cookie of the first step stays. */
+async function cancelAfterRedirect({panel, api}) {
+  await panel.fill('#request-url', cookieUrl(api.origin, '/redirect-to', ['sid=1; Path=/'], {to: '/hold/later'}))
+  await panel.click('#send-request')
+  await held(api, '/hold/later')
+  assert.equal(receivedCookie(api, '/hold/later'), 'sid=1')
+  await panel.click('#send-request')
+  assert.equal(await panel.evaluate(finishedRequest), 'Request canceled.')
+  assert.equal(await panel.cookieSentTo(api), 'sid=1')
+}
+
+/** Use one time limit of 30 seconds for the whole redirect chain. */
+async function timeoutAfterRedirect({panel, api}) {
+  await panel.fill('#request-url', cookieUrl(api.origin, '/redirect-to', ['sid=1; Path=/'], {to: '/hold/timeout'}))
+  await panel.click('#send-request')
+  assert.match(await panel.evaluate(finishedRequest), /timed out after 30 seconds/)
+  assert.equal(await panel.cookieSentTo(api), 'sid=1')
+}
+
+/** Close a private panel before a slow response arrives. The request must appear in no history. */
+async function privateRunningRequest({firefox, panel, api}) {
+  const keeper = await openWindow(firefox, true)
+  const hidden = await openPanel(firefox, true)
+  await hidden.fill('#request-url', `${api.origin}/hold/private?token=running-secret`)
+  await hidden.click('#send-request')
+  await held(api, '/hold/private')
+  await hidden.close()
+  api.release('/hold/private')
+  await delay(1000)
+  const reopened = await openPanel(firefox, true)
+  assert.deepEqual(await reopened.history(), [])
+  const stored = await panel.evaluate(storedText)
+  assert.doesNotMatch(stored.local + stored.session, /running-secret/)
+  await reopened.close()
+  await keeper.close()
+}
+
 const cases = {
   'sends the cookies of a login with the next request': login,
   'saves and shows the cookies of a redirect, also in history': redirectLogin,
   'never sends or changes the cookies of the browser': browserIsolation,
   'sends and saves no cookies when the request turns them off': cookiesOff,
   'sends no cookies of the first host after a redirect to another host': otherHost,
-  'sends only the cookies of its own host with 240 parallel requests': parallelRequests,
+  'sends only the cookies of its own host and port with 300 parallel requests': parallelRequests,
   'loses no cookie of one hundred logins': manyLogins,
-  'keeps private cookies, history, and drafts apart and deletes them': privateWindows
+  'keeps private cookies, history, and drafts apart and deletes them': privateWindows,
+  'saves no private request that ends after its panel closed': privateRunningRequest,
+  'cancels a request during a later redirect step': cancelAfterRedirect,
+  'times out during a later redirect step': timeoutAfterRedirect
 }
 
 /** Run one case with a new server and an empty jar, print its result, and return true when it passes. */
