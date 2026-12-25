@@ -56,3 +56,5 @@ AGENTS.md
 docs/agents/
 # Screenshots that evidence runs and e2e tests write.
 .factory-evidence/
+# todo file for listing task to be done
+.todo
