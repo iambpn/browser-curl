@@ -9,6 +9,7 @@ const USER_AGENT_HEADER = 'user-agent'
  * Return the headers that reach the server, in the order the editor sent them.
  * Headers that the browser controls, such as Host, are left out because the browser replaces them.
  * When the editor has no User-Agent, the browser sends its own, so the log adds browserUserAgent.
+ * The log does not add it when the protocol settings turn that header off.
  */
 export function sentRequestHeaders(request: HttpRequestPayload, browserUserAgent: string): HeaderPair[] {
   const {skippedHeaders} = sortRequestHeaders(request.headers)
@@ -21,7 +22,8 @@ export function sentRequestHeaders(request: HttpRequestPayload, browserUserAgent
     if (name === USER_AGENT_HEADER) hasUserAgent = true
     headers.push([name, value])
   }
-  if (!hasUserAgent) headers.push([USER_AGENT_HEADER, browserUserAgent])
+  const isUserAgentOff = request.protocol?.disabledHeaders?.includes(USER_AGENT_HEADER)
+  if (!hasUserAgent && !isUserAgentOff) headers.push([USER_AGENT_HEADER, browserUserAgent])
   return headers
 }
 

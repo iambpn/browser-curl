@@ -57,7 +57,8 @@ export class RequestDocs {
   /** Only offer complete text responses for capture. */
   setResponse(response?: HttpResponsePayload): void {
     this.response = response
-    this.save.disabled = !response || response.isBinary || response.isTruncated || Boolean(response.isBodyOmitted)
+    const isBodyMissing = response?.isBodyOmitted || response?.redirectTarget !== undefined
+    this.save.disabled = !response || response.isBinary || response.isTruncated || isBodyMissing
   }
 
   /** Add the displayed response under the name supplied by the user. */

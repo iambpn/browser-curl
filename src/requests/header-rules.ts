@@ -3,8 +3,11 @@
  * Chromium uses declarativeNetRequest session rules. Firefox uses a blocking webRequest listener.
  * Both remove the extension's own Origin header when the editor has no Origin header, so the request matches curl.
  * Both also report the request headers that the browser sends, through a webRequest onSendHeaders listener.
+ * Both report redirects as well, because fetch() hides the status and target of a redirect that it does not follow.
  */
+import {isRedirectStatus} from './redirects.ts'
 import type {HeaderPair} from './http-messages'
+import type {ReportedRedirect} from './redirects'
 
 /** The headers to add to the fetch() call that runs while the rule is active. */
 export type SendWithRule<T> = (markerHeaders: HeaderPair[]) => Promise<T>
@@ -16,6 +19,15 @@ export type SendWithRule<T> = (markerHeaders: HeaderPair[]) => Promise<T>
  */
 export type SentHeadersRecorder = (headers: HeaderPair[]) => void
 
+/** Receive each redirect that the browser reports, or undefined when it reports that the request failed. */
+export type RedirectRecorder = (redirect: ReportedRedirect | undefined) => void
+
+/** Extra work for one fetch() call: automatic headers to remove, and a receiver for each redirect of the call. */
+export interface HeaderRuleOptions {
+  removedHeaders?: string[]
+  recordRedirect?: RedirectRecorder
+}
+
 /**
  * Run one fetch() call while the browser rewrites its locked headers.
  * The runner removes the rule after the send callback resolves or fails.
@@ -25,7 +37,8 @@ export type HeaderRuleRunner = <T>(
   url: URL,
   ruleHeaders: HeaderPair[],
   send: SendWithRule<T>,
-  recordSentHeaders: SentHeadersRecorder
+  recordSentHeaders: SentHeadersRecorder,
+  options?: HeaderRuleOptions
 ) => Promise<T>
 
 /** One HTTP header in a webRequest event. Binary headers have no text value. */
@@ -37,6 +50,16 @@ interface WebRequestHeader {
 /** The URL patterns that the webRequest listeners watch. The host permissions cover the same sites. */
 const WEB_REQUEST_URLS = ['http://*/*', 'https://*/*']
 
+/**
+ * Return the pattern for the addresses that receive the typed headers of a request: the same host and port.
+ * An http request also matches https, because browsers and servers often upgrade it. An https request never matches http.
+ */
+function sameHostPattern(url: URL): string {
+  const scheme = url.protocol === 'https:' ? 'https' : 'https?'
+  const host = url.host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return `^${scheme}://${host}/`
+}
+
 /** Convert webRequest headers into pairs with lowercase names. Headers without a text value are left out. */
 function toHeaderPairs(headers: WebRequestHeader[] = []): HeaderPair[] {
   const pairs: HeaderPair[] = []
@@ -45,6 +68,30 @@ function toHeaderPairs(headers: WebRequestHeader[] = []): HeaderPair[] {
     pairs.push([header.name.toLowerCase(), header.value])
   }
   return pairs
+}
+
+/** Read the reason text from a status line, such as Found from HTTP/1.1 302 Found. */
+function statusLineText(statusLine: string | undefined): string {
+  const match = statusLine?.match(/^\S+ \d+ ?(.*)$/)
+  return match?.[1] ?? ''
+}
+
+/** The fields of an onHeadersReceived event that describe a redirect. */
+interface ResponseHeaderDetails {
+  statusCode: number
+  statusLine?: string
+  responseHeaders?: WebRequestHeader[]
+}
+
+/** Return the redirect that a server response asks for, or undefined for any other response. */
+function serverRedirect(details: ResponseHeaderDetails): ReportedRedirect | undefined {
+  if (!isRedirectStatus(details.statusCode)) return undefined
+  const headers = toHeaderPairs(details.responseHeaders)
+  const locationHeader = headers.find(([name]) => name === 'location')
+  if (!locationHeader) return undefined
+  const [, location] = locationHeader
+  const statusText = statusLineText(details.statusLine)
+  return {status: details.statusCode, statusText, headers, location, isInternal: false}
 }
 
 /** Chromium's tab ID for requests that do not come from a tab, such as service worker requests. */
@@ -58,53 +105,104 @@ async function removeStaleSessionRules(): Promise<void> {
   await chrome.declarativeNetRequest.updateSessionRules({removeRuleIds})
 }
 
-/** Build the header operations for one Chromium rule. */
+/** Build the header operations for one Chromium rule. removedHeaders holds lowercase names. */
 function chromiumHeaderOperations(
-  ruleHeaders: HeaderPair[]
+  ruleHeaders: HeaderPair[],
+  removedHeaders: string[]
 ): chrome.declarativeNetRequest.ModifyHeaderInfo[] {
   const {HeaderOperation} = chrome.declarativeNetRequest
   const operations: chrome.declarativeNetRequest.ModifyHeaderInfo[] = []
+  const removedNames = new Set(['origin', ...removedHeaders])
   for (const [header, value] of ruleHeaders) {
     operations.push({header, operation: HeaderOperation.SET, value})
+    removedNames.delete(header)
   }
-  const hasOrigin = ruleHeaders.some(([header]) => header === 'origin')
-  if (!hasOrigin) operations.push({header: 'origin', operation: HeaderOperation.REMOVE})
+  for (const header of removedNames) operations.push({header, operation: HeaderOperation.REMOVE})
   return operations
+}
+
+/** The receivers of browser reports for one running Chromium request. */
+interface ChromiumPendingRequest {
+  recordSentHeaders: SentHeadersRecorder
+  recordRedirect?: RedirectRecorder
 }
 
 /**
  * Create the Chromium rule runner.
- * A rule matches by host, so the runner sends one request at a time for each host.
+ * Rules match by host and port, so the runner sends one request at a time for each of them.
  * Requests to different hosts still run in parallel.
- * The same one-request-per-host order lets the runner match each reported header list to its request by host.
+ * The same one-request-per-host order lets the runner match each new browser request ID to its request by host.
+ * A redirect keeps the request ID, so reports about a redirected request do not reach another request on that host.
  */
 export function createChromiumHeaderRuleRunner(): HeaderRuleRunner {
   const ready = removeStaleSessionRules()
   const hostQueues = new Map<string, Promise<void>>()
   const extensionOrigin = new URL(chrome.runtime.getURL('')).origin
-  /** The recorder of the running request on each host. A recorder is removed after it receives one header list. */
-  const sentHeaderRecorders = new Map<string, SentHeadersRecorder>()
+  /** The running request on each host. */
+  const pendingByHost = new Map<string, ChromiumPendingRequest>()
+  /** Requests by the browser's request ID, until the browser reports the end of the request. */
+  const pendingByRequestId = new Map<string, ChromiumPendingRequest>()
   let nextRuleId = 1
 
   /**
-   * Pass the headers that Chromium sends to the running request for the same host.
+   * Link a new browser request to the running request for the same host.
    * Requests from web pages and other extensions are ignored.
    */
-  function recordChromiumSentHeaders(details: chrome.webRequest.WebRequestHeadersDetails): void {
-    if (details.initiator !== extensionOrigin) return
-    const host = new URL(details.url).host
-    const record = sentHeaderRecorders.get(host)
-    if (!record) return
-    sentHeaderRecorders.delete(host)
-    record(toHeaderPairs(details.requestHeaders))
+  function linkChromiumRequest(details: chrome.webRequest.WebRequestBodyDetails): void {
+    if (details.initiator !== extensionOrigin || pendingByRequestId.has(details.requestId)) return
+    const pending = pendingByHost.get(new URL(details.url).host)
+    if (pending) pendingByRequestId.set(details.requestId, pending)
   }
 
+  /** Pass the headers that Chromium sends to the linked request. */
+  function recordChromiumSentHeaders(details: chrome.webRequest.WebRequestHeadersDetails): void {
+    const pending = pendingByRequestId.get(details.requestId)
+    pending?.recordSentHeaders(toHeaderPairs(details.requestHeaders))
+  }
+
+  /** Pass a redirect response from the server to the linked request. */
+  function recordChromiumRedirect(details: chrome.webRequest.WebResponseHeadersDetails): void {
+    const redirect = serverRedirect(details)
+    if (redirect) pendingByRequestId.get(details.requestId)?.recordRedirect?.(redirect)
+  }
+
+  /**
+   * Pass a redirect that Chromium made itself, such as an upgrade to https, to the linked request.
+   * Redirects from the server arrive here too, after recordChromiumRedirect reported them.
+   */
+  function recordChromiumInternalRedirect(details: chrome.webRequest.WebRedirectionResponseDetails): void {
+    pendingByRequestId.get(details.requestId)?.recordRedirect?.({
+      status: details.statusCode,
+      statusText: statusLineText(details.statusLine),
+      headers: [],
+      location: details.redirectUrl,
+      isInternal: true
+    })
+  }
+
+  /** Tell the linked request that it failed, and remove the link. */
+  function recordChromiumFailure(details: {requestId: string}): void {
+    pendingByRequestId.get(details.requestId)?.recordRedirect?.(undefined)
+    pendingByRequestId.delete(details.requestId)
+  }
+
+  /** Remove the link after Chromium reports the end of a request. */
+  function forgetChromiumRequest(details: {requestId: string}): void {
+    pendingByRequestId.delete(details.requestId)
+  }
+
+  const watchedRequests = {urls: WEB_REQUEST_URLS, tabId: TAB_ID_NONE}
+  chrome.webRequest.onBeforeRequest.addListener(linkChromiumRequest, watchedRequests)
   // extraHeaders makes Chromium report Cookie, Referer, Origin, Accept-Language, and Accept-Encoding.
   chrome.webRequest.onSendHeaders.addListener(
     recordChromiumSentHeaders,
-    {urls: WEB_REQUEST_URLS, tabId: TAB_ID_NONE},
+    watchedRequests,
     ['requestHeaders', 'extraHeaders']
   )
+  chrome.webRequest.onHeadersReceived.addListener(recordChromiumRedirect, watchedRequests, ['responseHeaders'])
+  chrome.webRequest.onBeforeRedirect.addListener(recordChromiumInternalRedirect, watchedRequests)
+  chrome.webRequest.onCompleted.addListener(forgetChromiumRequest, watchedRequests)
+  chrome.webRequest.onErrorOccurred.addListener(recordChromiumFailure, watchedRequests)
 
   /** Wait for earlier requests to the same host, run the task, and then let the next request start. */
   async function runInHostQueue<T>(host: string, task: () => Promise<T>): Promise<T> {
@@ -125,41 +223,51 @@ export function createChromiumHeaderRuleRunner(): HeaderRuleRunner {
     }
   }
 
-  /** Add a session rule for the request host, send the request, and remove the rule. */
+  /**
+   * Add session rules for the request, send it, and remove the rules.
+   * The typed headers apply only to the same host and port. The extension's Origin header is removed on subdomains too,
+   * at a lower priority, so an Origin header that another request sets there stays.
+   */
   async function runWithChromiumRule<T>(
     url: URL,
     ruleHeaders: HeaderPair[],
     send: SendWithRule<T>,
-    recordSentHeaders: SentHeadersRecorder
+    recordSentHeaders: SentHeadersRecorder,
+    {removedHeaders = [], recordRedirect}: HeaderRuleOptions = {}
   ): Promise<T> {
     await ready
     const {ResourceType, RuleActionType} = chrome.declarativeNetRequest
-    const ruleId = nextRuleId
-    nextRuleId += 1
-    const rule: chrome.declarativeNetRequest.Rule = {
-      id: ruleId,
+    const ownRequests: chrome.declarativeNetRequest.RuleCondition = {
+      initiatorDomains: [chrome.runtime.id],
+      tabIds: [TAB_ID_NONE],
+      resourceTypes: [ResourceType.XMLHTTPREQUEST, ResourceType.OTHER]
+    }
+    const originRule: chrome.declarativeNetRequest.Rule = {
+      id: nextRuleId,
       priority: 1,
+      action: {type: RuleActionType.MODIFY_HEADERS, requestHeaders: chromiumHeaderOperations([], [])},
+      condition: {...ownRequests, requestDomains: [url.hostname]}
+    }
+    const headerRule: chrome.declarativeNetRequest.Rule = {
+      id: nextRuleId + 1,
+      priority: 2,
       action: {
         type: RuleActionType.MODIFY_HEADERS,
-        requestHeaders: chromiumHeaderOperations(ruleHeaders)
+        requestHeaders: chromiumHeaderOperations(ruleHeaders, removedHeaders)
       },
-      condition: {
-        requestDomains: [url.hostname],
-        initiatorDomains: [chrome.runtime.id],
-        tabIds: [TAB_ID_NONE],
-        resourceTypes: [ResourceType.XMLHTTPREQUEST, ResourceType.OTHER]
-      }
+      condition: {...ownRequests, regexFilter: sameHostPattern(url)}
     }
+    nextRuleId += 2
 
-    /** Keep the rule and the header recorder active only while this request is in the network stack. */
+    /** Keep the rules and the report receivers active only while this request is in the network stack. */
     async function sendWithRule(): Promise<T> {
-      await chrome.declarativeNetRequest.updateSessionRules({addRules: [rule]})
-      sentHeaderRecorders.set(url.host, recordSentHeaders)
+      await chrome.declarativeNetRequest.updateSessionRules({addRules: [originRule, headerRule]})
+      pendingByHost.set(url.host, {recordSentHeaders, recordRedirect})
       try {
         return await send([])
       } finally {
-        sentHeaderRecorders.delete(url.host)
-        await chrome.declarativeNetRequest.updateSessionRules({removeRuleIds: [ruleId]})
+        pendingByHost.delete(url.host)
+        await chrome.declarativeNetRequest.updateSessionRules({removeRuleIds: [originRule.id, headerRule.id]})
       }
     }
     return runInHostQueue(url.host, sendWithRule)
@@ -168,9 +276,15 @@ export function createChromiumHeaderRuleRunner(): HeaderRuleRunner {
   return runWithChromiumRule
 }
 
+/** The fields of a Firefox onHeadersReceived event that the listener uses. */
+interface FirefoxResponseDetails extends ResponseHeaderDetails {
+  requestId: string
+}
+
 /** The fields of a Firefox onBeforeSendHeaders or onSendHeaders event that the listeners use. */
 interface FirefoxHeaderDetails {
   requestId: string
+  url: string
   requestHeaders?: WebRequestHeader[]
 }
 
@@ -179,9 +293,13 @@ interface FirefoxHeaderChange {
   requestHeaders?: WebRequestHeader[]
 }
 
-/** The rule headers and the header recorder of one running Firefox request. */
+/** The header changes and the report receivers of one running Firefox request. */
 interface FirefoxPendingRequest {
+  /** Matches the addresses that receive ruleHeaders. */
+  addressPattern: RegExp
   ruleHeaders: HeaderPair[]
+  removedHeaders: string[]
+  recordRedirect?: RedirectRecorder
   recordSentHeaders: SentHeadersRecorder
 }
 
@@ -195,20 +313,24 @@ const FIREFOX_MARKER_HEADER = 'x-browsercurl-request'
  */
 export function createFirefoxHeaderRuleRunner(): HeaderRuleRunner {
   const pendingRequests = new Map<string, FirefoxPendingRequest>()
-  /** The marker of each running request, by the browser's request ID, until the browser reports the sent headers. */
+  /** The marker of each running request, by the browser's request ID. */
   const markersByRequestId = new Map<string, string>()
 
-  /** Replace locked headers on marked requests and remove the marker header. */
+  /**
+   * Replace locked headers on marked requests and remove the marker header.
+   * A redirected request has no marker, but it keeps the request ID and the headers of the request before it.
+   */
   function rewriteRequestHeaders(details: FirefoxHeaderDetails): FirefoxHeaderChange {
     const headers = details.requestHeaders ?? []
     const marker = headers.find((header) => header.name.toLowerCase() === FIREFOX_MARKER_HEADER)
-    if (!marker) return {}
+    const markerValue = marker ? marker.value ?? '' : markersByRequestId.get(details.requestId)
+    if (markerValue === undefined) return {}
 
-    const markerValue = marker.value ?? ''
     const pending = pendingRequests.get(markerValue)
     if (pending) markersByRequestId.set(details.requestId, markerValue)
-    const ruleHeaders = pending?.ruleHeaders ?? []
-    const replacedNames = new Set(ruleHeaders.map(([name]) => name))
+    const newHeaders = pending?.addressPattern.test(details.url) ? pending.ruleHeaders : []
+    const replacedNames = new Set(pending?.removedHeaders)
+    for (const [name] of pending?.ruleHeaders ?? []) replacedNames.add(name)
     replacedNames.add(FIREFOX_MARKER_HEADER)
     replacedNames.add('origin')
     const requestHeaders: WebRequestHeader[] = []
@@ -216,7 +338,7 @@ export function createFirefoxHeaderRuleRunner(): HeaderRuleRunner {
       const name = header.name.toLowerCase()
       if (!replacedNames.has(name)) requestHeaders.push(header)
     }
-    for (const [name, value] of ruleHeaders) requestHeaders.push({name, value})
+    for (const [name, value] of newHeaders) requestHeaders.push({name, value})
     return {requestHeaders}
   }
 
@@ -224,9 +346,22 @@ export function createFirefoxHeaderRuleRunner(): HeaderRuleRunner {
   function recordFirefoxSentHeaders(details: FirefoxHeaderDetails): void {
     const marker = markersByRequestId.get(details.requestId)
     if (marker === undefined) return
-    markersByRequestId.delete(details.requestId)
     const pending = pendingRequests.get(marker)
     pending?.recordSentHeaders(toHeaderPairs(details.requestHeaders))
+  }
+
+  /** Pass a redirect response from the server to the request that the marker identified. */
+  function recordFirefoxRedirect(details: FirefoxResponseDetails): void {
+    const redirect = serverRedirect(details)
+    const marker = markersByRequestId.get(details.requestId)
+    if (!redirect || marker === undefined) return
+    pendingRequests.get(marker)?.recordRedirect?.(redirect)
+  }
+
+  /** Tell the request that the marker identified that it failed. */
+  function recordFirefoxFailure(details: {requestId: string}): void {
+    const marker = markersByRequestId.get(details.requestId)
+    if (marker !== undefined) pendingRequests.get(marker)?.recordRedirect?.(undefined)
   }
 
   browser.webRequest.onBeforeSendHeaders.addListener(
@@ -239,6 +374,12 @@ export function createFirefoxHeaderRuleRunner(): HeaderRuleRunner {
     {urls: WEB_REQUEST_URLS},
     ['requestHeaders']
   )
+  browser.webRequest.onHeadersReceived.addListener(
+    recordFirefoxRedirect,
+    {urls: WEB_REQUEST_URLS},
+    ['responseHeaders']
+  )
+  browser.webRequest.onErrorOccurred.addListener(recordFirefoxFailure, {urls: WEB_REQUEST_URLS})
 
   /** Remove the request ID links of a finished request. Firefox sends no headers for a request that fails early. */
   function forgetRequestIds(marker: string): void {
@@ -247,15 +388,17 @@ export function createFirefoxHeaderRuleRunner(): HeaderRuleRunner {
     }
   }
 
-  /** Store the rule headers and the header recorder under a new marker value while the request runs. */
+  /** Store the header changes and the report receivers under a new marker value while the request runs. */
   async function runWithFirefoxRule<T>(
-    _url: URL,
+    url: URL,
     ruleHeaders: HeaderPair[],
     send: SendWithRule<T>,
-    recordSentHeaders: SentHeadersRecorder
+    recordSentHeaders: SentHeadersRecorder,
+    {removedHeaders = [], recordRedirect}: HeaderRuleOptions = {}
   ): Promise<T> {
     const marker = crypto.randomUUID()
-    pendingRequests.set(marker, {ruleHeaders, recordSentHeaders})
+    const addressPattern = new RegExp(sameHostPattern(url))
+    pendingRequests.set(marker, {addressPattern, ruleHeaders, removedHeaders, recordSentHeaders, recordRedirect})
     try {
       return await send([[FIREFOX_MARKER_HEADER, marker]])
     } finally {

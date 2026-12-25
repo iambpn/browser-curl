@@ -5,6 +5,7 @@ import type {ImportedCollection, ImportedItem} from './postman-converter'
 import {exportPostmanCollection, importPostmanEnv} from './postman-converter.ts'
 import {addBaseName, collectionEnvs, createEnv, createFork, pickerOptions, resetMissingChosenEnv, setForkValue} from '../env/env.ts'
 import type {LevelEnv} from '../env/env'
+import type {ProtocolLevel, ProtocolSettings} from '../requests/protocol-settings'
 
 /** One entry in the collection index, in creation order. */
 export interface CollectionSummary {
@@ -26,6 +27,8 @@ export interface CollectionFolder {
   name: string
   requests: CollectionItem[]
   env?: LevelEnv
+  /** Imported protocol settings by Postman name. Requests inside inherit them. */
+  protocolSettings?: ProtocolSettings
 }
 
 export type CollectionItem = CollectionRequest | CollectionFolder
@@ -35,6 +38,8 @@ export interface Collection extends CollectionSummary {
   description?: string
   requests: CollectionItem[]
   env?: LevelEnv
+  /** Imported protocol settings by Postman name. Requests inside inherit them. */
+  protocolSettings?: ProtocolSettings
   chosenEnv?: string | null
   postmanId?: string
   /** Legacy Postman variables, consumed and removed on the first read. */
@@ -175,6 +180,25 @@ export function findCollectionLevel(collection: Collection, id: string): Collect
 export function findCollectionRequest(collection: Collection, id: string): CollectionRequest | undefined {
   const item = findCollectionItem(collection, id)
   return item && 'editor' in item ? item : undefined
+}
+
+/**
+ * List the folders and the collection whose protocol settings apply at a level, from the inner folder outward.
+ * id names a saved request, or the folder or collection of an unsaved request. An unknown id gives an empty list.
+ */
+export function inheritedProtocolLevels(collection: Collection, id: string): ProtocolLevel[] {
+  /** Search one folder or the collection, and add its settings after those of the matching inner folder. */
+  function findLevels(parent: Collection | CollectionFolder): ProtocolLevel[] | undefined {
+    const level: ProtocolLevel = {name: parent.name, settings: parent.protocolSettings ?? {}}
+    if (parent.id === id) return [level]
+    for (const item of parent.requests) {
+      const innerLevels = 'requests' in item ? findLevels(item) : undefined
+      if (innerLevels) return [...innerLevels, level]
+      if (item.id === id) return [level]
+    }
+    return undefined
+  }
+  return findLevels(collection) ?? []
 }
 
 function childrenOf(collection: Collection, folderId?: string): CollectionItem[] {
