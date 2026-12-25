@@ -25,6 +25,9 @@ function extensionEvent() {
 const storageChanged = extensionEvent()
 const connected = extensionEvent()
 const messages = extensionEvent()
+const requestStarted = extensionEvent()
+const responseReceived = extensionEvent()
+const sessionValues = new Map()
 const sender = {id: 'browser-test', url: 'chrome-extension://browser-test/sidebar/index.html'}
 
 /** Simulate a fetch that remains pending until the browser scenario supplies a response. */
@@ -35,10 +38,18 @@ window.fetch = function simulatedFetch(url, init) {
   if (init.signal.aborted) abort()
   else init.signal.addEventListener('abort', abort, {once: true})
   network.push({url, init, ...pending})
-  return pending.promise
+  const requestId = String(network.length)
+  const details = {requestId, url: String(url), initiator: 'chrome-extension://browser-test'}
+  requestStarted.emit(details)
+  /** Report the response headers like the browser does, and then return the response. */
+  function reportResponse(response) {
+    responseReceived.emit({...details, statusCode: response.status, responseHeaders: []})
+    return response
+  }
+  return pending.promise.then(reportResponse)
 }
 
-/** A browser event that never fires. The simulated network reports no request details. */
+/** A browser event that never fires. */
 const ignoredEvent = {
   /** Accept a production listener without calling it. */
   addListener() {}
@@ -153,7 +164,28 @@ window.chrome = {
       }
       queueMicrotask(removeValue)
     }
+  }, session: {
+    /** Read one value that the background keeps in memory. */
+    get(key, callback) { queueMicrotask(() => callback(sessionValues.has(key) ? {[key]: sessionValues.get(key)} : {})) },
+    /** Store values without a storage event. */
+    set(items, callback) {
+      for (const [key, value] of Object.entries(items)) sessionValues.set(key, value)
+      queueMicrotask(callback)
+    },
+    /** Delete one value. */
+    remove(key, callback) {
+      sessionValues.delete(key)
+      queueMicrotask(callback)
+    }
   }},
+  windows: {
+    onRemoved: ignoredEvent,
+    onCreated: ignoredEvent,
+    /** Report one normal window. */
+    getCurrent(callback) { queueMicrotask(() => callback({incognito: false})) },
+    /** List the same normal window. */
+    getAll(callback) { queueMicrotask(() => callback([{incognito: false}])) }
+  },
   sidePanel: {
     /** Ignore toolbar configuration in the simulated browser. */
     setPanelBehavior() {}
@@ -168,9 +200,9 @@ window.chrome = {
     async updateSessionRules() {}
   },
   webRequest: {
-    onBeforeRequest: ignoredEvent,
+    onBeforeRequest: requestStarted,
     onSendHeaders: ignoredEvent,
-    onHeadersReceived: ignoredEvent,
+    onHeadersReceived: responseReceived,
     onBeforeRedirect: ignoredEvent,
     onCompleted: ignoredEvent,
     onErrorOccurred: ignoredEvent

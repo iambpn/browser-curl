@@ -1,7 +1,7 @@
 /** Persistent editor values and sent requests, including credentials entered by the user. */
 import type {RequestEntry} from '../requests/request-types'
 import type {ProtocolSettings} from '../requests/protocol-settings'
-import type {HttpRequestPayload, HttpResultMessage} from '../requests/http-messages'
+import type {HttpRequestPayload, HttpResponsePayload, HttpResultMessage} from '../requests/http-messages'
 
 /** Postman examples retain their original response metadata for export. */
 export interface SavedExample {
@@ -107,6 +107,15 @@ export function summarizeSavedRequest(saved: SavedRequest): HistorySummary {
   return summary
 }
 
+/** Return the result to save in history. History keeps a response without its body when the body is too large. */
+export function historyResult(result: HttpResultMessage, historyLimitBytes: number): HttpResultMessage {
+  if (result.type !== 'response') return result
+  const response = result.response
+  if (response.isBinary || response.size <= historyLimitBytes) return result
+  const responseWithoutBody: HttpResponsePayload = {...response, body: '', isBodyOmitted: true}
+  return {...result, response: responseWithoutBody}
+}
+
 /** Use an explicit name, the URL hostname, or an empty-editor label if the URL is invalid. */
 export function resolveRequestName(name: string, address: string): string {
   const explicitName = name.trim()
@@ -116,4 +125,9 @@ export function resolveRequestName(name: string, address: string): string {
   } catch {
     return 'Untitled request'
   }
+}
+
+/** Make the history entry of a request that starts now. */
+export function newSavedRequest(id: string, editor: SentEditorState, request: HttpRequestPayload): SavedRequest {
+  return {id, name: resolveRequestName(editor.name, request.url), sentAt: Date.now(), editor, request}
 }

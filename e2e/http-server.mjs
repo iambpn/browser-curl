@@ -53,13 +53,18 @@ export class TestHttpServer {
     }
   }
 
-  /** Serve actual HTTP statuses, compression, redirects, large and binary bodies, failures, and controllable pending responses. */
+  /**
+   * Serve actual HTTP statuses, compression, redirects, large and binary bodies, failures, and controllable pending responses.
+   * Each set-cookie query parameter adds a Set-Cookie header to the response of any path.
+   */
   respond(received, response) {
     const url = new URL(received.url, this.origin)
     const closedResponses = this.closedResponses
     /** Observe real socket closure for cancellation and timeout assertions outside the browser. */
     function responseClosed() { closedResponses.add(url.pathname) }
     response.once('close', responseClosed)
+    const cookies = url.searchParams.getAll('set-cookie')
+    if (cookies.length) response.setHeader('Set-Cookie', cookies)
     if (url.pathname.startsWith('/hold/')) {
       response.setHeader('Content-Type', 'application/json')
       if (url.searchParams.has('stream')) response.flushHeaders()
@@ -90,6 +95,11 @@ export class TestHttpServer {
       const status = Number(url.searchParams.get('status') ?? 302)
       response.writeHead(status, {Location: url.searchParams.get('to'), 'X-Redirect-Header': 'visible'})
       response.end('redirect body')
+      return
+    }
+    if (url.pathname === '/redirect-without-location') {
+      response.writeHead(302)
+      response.end('hidden body')
       return
     }
     if (url.pathname === '/loop') {

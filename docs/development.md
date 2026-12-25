@@ -120,8 +120,18 @@ Coverage includes drafts, history, cancellation, timeouts, header rules, respons
 Parser tests also check loading on demand, grammar size, reuse, and preserved drafts when the grammar is missing or corrupt.
 
 Each test closes its browser and server and removes its temporary profile. Failure reports stay in the ignored `.playwright/` directory.
-The suite opens the sidebar document as an extension tab. It does not automate the browser's native sidebar frame or toolbar.
+The suite opens the sidebar document as an extension tab. Only the private window tests use the browser's native side panel, because extension pages cannot open as tabs in a private window.
 It does not cover Firefox runtime behavior, external services, HTTPS certificates, or store signing. The real timeout test takes about 30 seconds.
+
+Run the cookie checks in a real, headless Firefox:
+
+```bash
+FIREFOX_BINARY=/path/to/firefox pnpm test:firefox
+```
+
+The default binary is the `firefox` command. The checks take about two minutes. They use a new profile and a local server.
+They check that the saved cookies and the cookies of the browser stay apart, and that private windows leave nothing behind.
+Pull requests do not run these checks automatically, so run them before you change how requests or cookies work.
 
 ## Source layout
 
@@ -129,6 +139,7 @@ It does not cover Firefox runtime behavior, external services, HTTPS certificate
 src/
   background.ts  Browser events and background startup
   collections/   Collection snapshots and local storage
+  cookies/       Saved cookies, their rules and storage, and the messages of the cookie screen
   env/           Collection variables, their values, and name suggestions
   history/       Saved requests, editor snapshots, and workspace storage
   images/        Extension icons
@@ -137,7 +148,7 @@ src/
   requests/      Request building, cURL parsing, messaging, and HTTP execution
   responses/     Response formatting and saved panel height
   settings/      Response size settings and validation
-  shared/        Browser storage helpers
+  shared/        Storage areas, messages to the background, and private window checks
   sidebar/       Sidebar markup, styles, startup, and feature coordination
 ```
 
@@ -149,4 +160,5 @@ The cURL parser adapter in `src/requests/curl-parser.ts` passes the decompressed
 - [Extension.js](https://extension.js.org/): Extension development, browser targets, and production builds.
 - [curlconverter](https://github.com/curlconverter/curlconverter): Parses cURL commands into request data. This project uses version 4.12.0.
 - [web-tree-sitter 0.24.7](https://github.com/tree-sitter/tree-sitter/tree/v0.24.7/lib/binding_web): The WebAssembly runtime used by the Bash parser.
+- [tough-cookie](https://github.com/salesforce/tough-cookie): Applies the browser rules for cookies. This project uses version 6.1.1.
 - [Playwright extension testing](https://playwright.dev/docs/chrome-extensions): Loading extensions in Chromium for browser tests.

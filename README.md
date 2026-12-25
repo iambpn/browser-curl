@@ -22,6 +22,7 @@ A REST API client in the browser sidebar for Chromium and Firefox. Send HTTP req
 - **Request editor:** Set the method, URL, query parameters, headers, body, and authorization. Send JSON, text, or forms with files.
 - **cURL import:** Paste a cURL command into the URL field to fill the editor.
 - **Request settings:** Control redirects, automatic headers, and URL encoding for each request. See [Request settings](docs/user-guide.md#request-settings).
+- **Cookies:** Stay logged in between requests. The cookies are separate from the cookies of your browser. See [Cookies](docs/user-guide.md#cookies).
 - **Collections:** Save requests in collections and nested folders.
 - **Descriptions and examples:** Describe your requests and save example responses. See [Descriptions and examples](docs/collections.md#descriptions-and-examples).
 - **Postman compatibility:** Import Postman Collection v2.0 and v2.1 files, and export collections as v2.1 files. See [what the import keeps and drops](docs/collections.md#import-from-postman).
@@ -70,7 +71,7 @@ Select the gear button to change response limits. In Chrome or Edge, you can als
 
 ### Before you start
 
-- **Cookies:** browsercurl does not use the cookies of your browser. Add a **Cookie** header to send one.
+- **Cookies:** browsercurl does not use the cookies of your browser. It saves the cookies of its own responses and sends them with later requests.
 - **Redirects:** browsercurl does not send your login headers to another server by default. A note in the response names them.
 - **API keys:** Enter them in the **Authorization** tab, so a redirect cannot send them to another server.
 - **Timeout:** A request stops after 30 seconds.
@@ -80,7 +81,7 @@ See [Limitations](docs/limitations.md) for everything that browsercurl cannot do
 
 ## Storage and permissions
 
-Drafts, collections, credentials, and history stay on this device. Optional disk sync exports collections to your chosen folder.
+Drafts, collections, credentials, cookies, and history stay on this device. Optional disk sync exports collections to your chosen folder.
 HTTP/HTTPS access lets the extension send requests without web page CORS restrictions. The extension does not inject content scripts.
 See [Storage and permissions](docs/user-guide.md#storage-and-permissions) for each permission.
 

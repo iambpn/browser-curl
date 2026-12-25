@@ -59,12 +59,25 @@ function roundTrip() {
 }
 test('keeps every protocol setting on the collection, folders, and requests through import and export', roundTrip)
 
+/** Keep disableCookies as true, false, or missing, and turn the cookies off only for true. */
+function cookieSetting() {
+  for (const settings of [{disableCookies: true}, {disableCookies: false}, undefined]) {
+    const {collection, warnings} = importFile(collectionFile(undefined, undefined, settings))
+    const exported = exportFile(collection).item[0].item[0]
+    assert.deepEqual(exported.protocolProfileBehavior, settings)
+    assert.deepEqual(warnings, [])
+    const options = readProtocolOptions(settings ?? {})
+    assert.equal(options?.disableCookies, settings?.disableCookies || undefined)
+  }
+}
+test('keeps disableCookies through import and export for true, false, and a missing value', cookieSetting)
+
 /** Name only the settings that have no effect, with every place that holds them. */
 function importWarnings() {
   const {warnings} = importFile(collectionFile({strictSSL: true, followRedirects: false}, {strictSSL: false}, everySetting))
   const names = warnings.map((warning) => warning.match(/^The protocol setting (\S+) is kept/)?.[1])
   assert.deepEqual(names, [
-    'strictSSL', 'disableCookies', 'disableBodyPruning', 'disabledSystemHeaders.content-length', 'insecureHTTPParser',
+    'strictSSL', 'disableBodyPruning', 'disabledSystemHeaders.content-length', 'insecureHTTPParser',
     'protocolVersion', 'tlsPreferServerCiphers', 'tlsDisabledProtocols', 'tlsCipherSelection', 'futureSetting'
   ])
   assert.equal(
@@ -107,7 +120,8 @@ function sentOptions() {
   assert.equal(readProtocolOptions({disabledSystemHeaders: {accept: false, 'bad name': true, host: true}}), undefined)
   assert.deepEqual(readProtocolOptions(everySetting), {
     followRedirects: false, maxRedirects: 3, followOriginalHttpMethod: true, followAuthorizationHeader: true,
-    removeRefererHeaderOnRedirect: true, disableUrlEncoding: true, disabledHeaders: ['accept-encoding']
+    removeRefererHeaderOnRedirect: true, disableUrlEncoding: true, disableCookies: true,
+    disabledHeaders: ['accept-encoding']
   })
   const [invalid] = unappliedSettings({followRedirects: 'no'})
   assert.equal(invalid.reason, 'The value is not valid.')

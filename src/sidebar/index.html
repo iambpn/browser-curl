@@ -25,6 +25,9 @@
             History
           </button>
           <button id="show-collections" class="history-button" type="button" aria-haspopup="dialog" aria-controls="collections-dialog" title="View saved collections">Collections</button>
+          <button id="show-cookies" class="history-button" type="button" aria-label="Cookies" aria-haspopup="dialog" aria-controls="cookies-dialog" title="View saved cookies">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 4 4 0 0 1-5-4 4 4 0 0 1-4-5z" /><path d="M8.5 9.5h.01M8 15h.01M13 13h.01M14.5 17h.01" /></svg>
+          </button>
           <button id="open-settings" class="history-button" type="button" aria-label="Settings" title="Open Settings">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
           </button>
@@ -158,6 +161,14 @@
                     </div>
                     <select id="url-encoding" class="compact-select" data-protocol-setting="disableUrlEncoding" aria-describedby="url-encoding-help"><option value="">Default</option><option value="false">On</option><option value="true">Off</option></select>
                   </div>
+                  <div class="setting-row">
+                    <div>
+                      <label class="setting-label" for="use-cookies">Use saved cookies</label>
+                      <p id="use-cookies-help" class="help-text">Off sends no saved cookies and saves no cookies from the response. A Cookie header that you enter is still sent.</p>
+                      <p class="help-text setting-source" data-setting-source="disableCookies" hidden></p>
+                    </div>
+                    <select id="use-cookies" class="compact-select" data-protocol-setting="disableCookies" aria-describedby="use-cookies-help"><option value="">Default</option><option value="false">On</option><option value="true">Off</option></select>
+                  </div>
                   <fieldset class="setting-headers">
                     <legend class="setting-label">Turn off automatic headers</legend>
                     <p class="help-text">The browser does not send the selected headers. A value in the Headers tab is still sent. Host, Connection, Content-Length, Cache-Control, and Pragma always stay.</p>
@@ -180,7 +191,7 @@
               <section id="headers-panel" role="tabpanel" aria-labelledby="headers-tab" hidden>
                 <div class="panel-heading"><h2>Request headers</h2><button class="text-button add-button" type="button" data-add="headers">+ Add</button></div>
                 <div class="entry-table"><div class="entry-heading" aria-hidden="true"><span></span><span>KEY</span><span>VALUE</span><span></span></div><div id="headers-rows"></div></div>
-                <p class="help-text">Cookie, Origin, Referer, and User-Agent are sent as you enter them. The browser sets Host, Content-Length, and Connection.</p>
+                <p class="help-text">Cookie, Origin, Referer, and User-Agent are sent as you enter them. Saved cookies are added to your Cookie header. The browser sets Host, Content-Length, and Connection.</p>
               </section>
               <section id="body-panel" role="tabpanel" aria-labelledby="body-tab" hidden>
                 <div class="panel-heading"><h2>Request body</h2><select id="body-type" class="compact-select" aria-label="Body format"><option value="json">JSON</option><option value="text">Text</option><option value="urlencoded">URL-encoded</option><option value="formdata">Form-data</option></select></div>
@@ -294,6 +305,18 @@
       <p id="history-empty" class="history-empty">No sent requests yet. Select Send to save a request here.</p>
       <ul id="history-list" class="history-list" aria-label="Sent requests"></ul>
     </dialog>
+    <dialog id="cookies-dialog" class="history-dialog" aria-labelledby="cookies-title" aria-describedby="cookies-description">
+      <div class="history-heading">
+        <div><h2 id="cookies-title">Cookies</h2><p id="cookies-description"></p></div>
+        <button id="close-cookies" class="remove-button" type="button" aria-label="Close cookies" title="Close cookies" autofocus>×</button>
+      </div>
+      <div class="collections-toolbar">
+        <button id="clear-cookies" class="history-button" type="button" disabled>Delete all</button>
+      </div>
+      <p id="cookies-error" class="request-error" role="alert" hidden></p>
+      <p id="cookies-empty" class="history-empty" hidden>No cookies yet. When a response sets a cookie, it appears here.</p>
+      <ul id="cookies-list" class="history-list" aria-label="Saved cookies"></ul>
+    </dialog>
     <dialog id="collections-dialog" class="history-dialog" aria-labelledby="collections-title" aria-describedby="collections-description">
       <div class="history-heading">
         <div><h2 id="collections-title">Collections</h2><p id="collections-description">Named requests, saved on this device.</p></div>
@@ -400,6 +423,17 @@
           <time class="history-time"></time>
         </button>
         <button type="button" class="history-delete" data-delete-history title="Delete saved request and response">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6" /></svg>
+        </button>
+      </li>
+    </template>
+    <template id="cookie-item-template">
+      <li class="history-item">
+        <div class="cookie-item">
+          <span class="cookie-pair"><span class="cookie-name" data-cookie-name></span><code class="cookie-value" data-cookie-value></code></span>
+          <span class="cookie-details" data-cookie-details></span>
+        </div>
+        <button type="button" class="history-delete" title="Delete cookie">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6" /></svg>
         </button>
       </li>

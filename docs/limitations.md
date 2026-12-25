@@ -24,14 +24,16 @@ For normal use, see the [User guide](user-guide.md).
 
 ## Cookies
 
-- **Browser cookies are not used.** A site can show you as logged in while browsercurl gets a "not logged in" response. Add a **Cookie** header to the request to send a cookie.
-- **Response cookies are not saved.** If a login response sets a cookie, the next request does not send it. A redirect after the login does not send it either, so some login flows do not work.
-- **`Set-Cookie` is not shown.** The browser hides this response header from extensions. Use the developer tools of your browser, or cURL, to read the cookie. Then add it to a **Cookie** header.
+- **Browser cookies are not used.** A site can show you as logged in while browsercurl gets a "not logged in" response. Send the login request in browsercurl, or add a **Cookie** header.
+- **One login for each site.** All collections share the saved cookies, so you cannot stay logged in as two users on the same site.
+- **You cannot edit a saved cookie.** You can view and delete saved cookies. To send another value, add a **Cookie** header to the request.
+- **Session cookies are deleted when the extension updates or reloads.** A session cookie is a cookie without an expiry date. Log in again after an update.
+- **A cookie can be missing in rare cases.** This happens if the browser reports a response too late, or if saving fails. A note in the response tells you to send the request again.
 
 ## Redirects
 
-- **Login headers stay on the first server.** browsercurl does not send your Cookie, Authorization, or **Authorization** tab API key to another host or port. Only the **Keep authorization on another host** setting changes this, for Authorization. See [Headers after a redirect](user-guide.md#headers-after-a-redirect).
-- **A `www` address is another host.** If `example.com` redirects to `www.example.com`, your Cookie header is not sent. Enter the final address in the URL field.
+- **Login headers stay on the first server.** browsercurl does not send the Cookie header that you entered, your Authorization header, or your **Authorization** tab API key to another host or port. Only the **Keep authorization on another host** setting changes this, for Authorization. See [Headers after a redirect](user-guide.md#headers-after-a-redirect).
+- **A `www` address is another host.** If `example.com` redirects to `www.example.com`, the Cookie header that you entered is not sent. A saved cookie is sent only if it is valid for both hosts. Enter the final address in the URL field.
 - **Redirects that leave and come back can lose headers.** Some logins redirect to another host and then back to the first one. browsercurl may not send the removed headers again.
 - **Other headers can go to another server.** This includes a secret that you enter in the **Headers** tab, such as in `X-Api-Key`. Enter API keys in the **Authorization** tab instead.
 - **The body of a redirect is not available.** If you turn off **Follow redirects**, you see the status, the headers, and the target address.
@@ -85,7 +87,6 @@ browsercurl keeps these settings for the export, but they do not change the requ
 | `tlsPreferServerCiphers`, `tlsDisabledProtocols`, `tlsCipherSelection` | The browser controls encryption. |
 | `insecureHTTPParser` | The browser reads HTTP responses itself. |
 | `disableBodyPruning` | GET and HEAD requests do not send a body. |
-| `disableCookies` | browsercurl never sends the cookies that the browser saved. |
 
 Requests inherit the settings of imported folders and collections. You can change the settings of a request, but not those of a folder or collection.
 
@@ -102,7 +103,7 @@ The same request can act differently in browsercurl after a redirect:
 
 ## Storage
 
-- Drafts, collections, and history are saved without encryption in your browser profile. They include tokens, passwords, and API keys. Anyone who can use your browser profile can read them.
+- Drafts, collections, history, and cookies are saved without encryption in your browser profile. They include tokens, passwords, and API keys. Anyone who can use your browser profile can read them.
 - Exported Postman files contain the saved credentials. Check a file before you share it.
 - browsercurl does not sync between devices. To move a collection, export it and import the file on the other device.
 - Removing the extension deletes all saved data. Export your collections first.
