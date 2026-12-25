@@ -5,6 +5,7 @@ import {gzipSync} from 'node:zlib'
 /** Own a local server and held responses. No endpoint sends CORS permission headers. */
 export class TestHttpServer {
   requests = []
+  uploads = []
   held = new Map()
   closedResponses = new Set()
   origin = ''
@@ -34,6 +35,12 @@ export class TestHttpServer {
     try {
       for await (const chunk of request) chunks.push(chunk)
       const bytes = Buffer.concat(chunks)
+      if (request.url === '/upload') {
+        this.uploads.push({bytes, headers: request.headers})
+        response.writeHead(201, {'Content-Type': 'application/json'})
+        response.end('{"stored":true}')
+        return
+      }
       const body = bytes.toString('utf8')
       const received = {
         method: request.method, url: request.url, headers: request.headers,

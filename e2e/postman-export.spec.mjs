@@ -75,7 +75,7 @@ test('cancels the credential note without downloading, then exports the saved ne
   await expectHidden(panel, '#collection-export-warning')
   expect(downloads).toHaveLength(1)
   expect(download.suggestedFilename()).toBe('Imported Widget API.postman_collection.json')
-  expect(json.info).toEqual({name: 'Imported Widget API', _postman_id: 'fixture-widget-api', schema})
+  expect(json.info).toEqual({name: 'Imported Widget API', description: 'Widget API documentation.', _postman_id: 'fixture-widget-api', schema})
   expect(json.variable).toEqual([{key: 'unused', value: ''}])
   expect(json.item.map(item => item.name)).toEqual(['Widgets', 'Health'])
   expect(json.item[0].item.map(item => item.name)).toEqual(['Writes', 'List widgets'])
@@ -91,7 +91,8 @@ test('cancels the credential note without downloading, then exports the saved ne
     auth: {type: 'bearer', bearer: [{key: 'token', value: 'folder-token', type: 'string'}]}
   })
   expect(json.item[1].request.auth.bearer[0].value).toBe('collection-token')
-  for (const dropped of ['event', 'response', 'description']) expect(JSON.stringify(json)).not.toContain(`"${dropped}":`)
+  expect(item.response).toEqual([{name: 'Saved example', code: 200, body: '{}'}])
+  expect(item.event).toBeUndefined()
   expect(await panel.evaluate(storedCollections)).toEqual(before)
   await expect.poll(() => panel.evaluate(() => window.exportUrls.revoked.length)).toBe(1)
   const urls = await panel.evaluate(() => window.exportUrls)

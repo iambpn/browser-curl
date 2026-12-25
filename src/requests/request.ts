@@ -60,6 +60,30 @@ export function parseRequestUrl(address: string): URL {
   return url
 }
 
+/** Build form data in row order and require fresh file selections before sending. */
+function formBody(draft: RequestDraft, headers: Headers): FormData | string {
+  const multipart = draft.bodyType === 'formdata'
+  const form = new FormData()
+  const encoded = new URLSearchParams()
+  const fields = draft.fields ?? []
+  for (const [index, row] of fields.entries()) {
+    if (!row.enabled || !row.key.trim()) continue
+    if (!multipart) encoded.append(row.key, row.value)
+    else if (!row.fileNames) form.append(row.key, row.value)
+    else {
+      const files = draft.uploads?.[index]
+      if (!files?.length) throw new Error(`Select files for “${row.key}” before sending.`)
+      for (const file of files) form.append(row.key, file)
+    }
+  }
+  if (multipart) {
+    headers.delete('Content-Type')
+    return form
+  }
+  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/x-www-form-urlencoded')
+  return encoded.toString()
+}
+
 /** Build a fetch request from enabled rows without changing the editor values. */
 export function buildRequest(draft: RequestDraft): {url: URL; init: RequestInit} {
   const url = parseRequestUrl(draft.url)
@@ -81,7 +105,10 @@ export function buildRequest(draft: RequestDraft): {url: URL; init: RequestInit}
 
   const init: RequestInit = {method: draft.method, headers, credentials: 'omit'}
   const allowsBody = draft.method !== 'GET' && draft.method !== 'HEAD'
-  if (allowsBody && draft.body) {
+  const form = draft.bodyType === 'urlencoded' || draft.bodyType === 'formdata'
+  if (allowsBody && form) {
+    init.body = formBody(draft, headers)
+  } else if (allowsBody && draft.body) {
     if (draft.bodyType === 'json') JSON.parse(draft.body)
     if (!headers.has('Content-Type')) {
       const contentType = draft.bodyType === 'json' ? 'application/json' : 'text/plain'

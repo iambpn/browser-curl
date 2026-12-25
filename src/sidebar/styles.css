@@ -1223,7 +1223,7 @@ h2 {
   cursor: pointer;
 }
 
-.entry-row input[type='text'] {
+.entry-row :is(input[type='text'], textarea[data-field='value']) {
   width: 100%;
   min-height: 34px;
   border: 0;
@@ -1234,13 +1234,13 @@ h2 {
   font-size: 10px;
 }
 
-.entry-row input[type='text']:focus,
+.entry-row :is(input[type='text'], textarea[data-field='value']):focus,
 .entry-row .remove-button:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
 
-.entry-row:has(input[type='checkbox']:not(:checked)) input[type='text'] {
+.entry-row:has(input[type='checkbox']:not(:checked)) :is(input[type='text'], textarea[data-field='value']) {
   color: var(--muted);
   text-decoration: line-through;
 }
@@ -1702,3 +1702,54 @@ kbd {
   }
 
 }
+
+#form-fields {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+#form-fields .add-button { margin-top: 8px; }
+.upload-options, .row-notes {
+  grid-column: 2 / -1;
+  padding: 0 8px 6px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.row-notes summary, #examples summary { cursor: pointer; }
+.row-notes textarea { margin-top: 6px; }
+.upload-options { display: none; }
+.multipart .upload-options {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.upload-options input { max-width: 100%; min-width: 0; }
+.upload-options span { margin: 0; overflow-wrap: anywhere; }
+.entry-row .remove-button { grid-column: 4; }
+#form-fields:not(.multipart) [data-field="value"][hidden] { display: block !important; }
+#docs-panel .panel-heading { margin-top: 12px; }
+#docs-panel .panel-heading:first-child { margin-top: 0; }
+#examples { font-size: 11px; color: var(--muted); }
+#examples details {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+#examples pre {
+  white-space: pre-wrap;
+  max-height: 230px;
+  overflow: auto;
+  background: var(--canvas);
+  padding: 10px;
+}
+.example-actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.example-actions button { flex-shrink: 0; }
+.example-actions button:disabled { opacity: .55; cursor: default; }
+
+#fields-rows textarea[data-field='value'] { resize: vertical; min-width: 0; }
