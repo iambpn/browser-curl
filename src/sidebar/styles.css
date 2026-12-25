@@ -464,8 +464,13 @@ h1, h2, h3, p {
   gap: 6px;
 }
 
-/* In a narrow panel, New request shows only its plus icon so the header still fits. */
-@media (max-width: 360px) {
+/* In a narrow panel, New request shows only its plus icon so the header fits on one line. */
+@media (max-width: 510px) {
+  .app-header {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
   .header-button-label {
     display: none;
   }
@@ -866,6 +871,19 @@ main {
   white-space: nowrap;
 }
 
+@media (max-width: 415px) {
+  .app-header {
+    height: auto;
+    min-height: 64px;
+    padding: 12px 14px;
+    flex-wrap: wrap;
+  }
+
+  .header-actions {
+    margin-left: auto;
+  }
+}
+
 @media (max-width: 400px) {
   .request-heading {
     flex-wrap: wrap;
@@ -875,17 +893,6 @@ main {
   }
 
   .request-heading .workspace-actions {
-    margin-left: auto;
-  }
-
-  .app-header {
-    height: auto;
-    min-height: 64px;
-    padding: 12px 14px;
-    flex-wrap: wrap;
-  }
-
-  .header-actions {
     margin-left: auto;
   }
 
