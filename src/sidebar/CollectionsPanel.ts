@@ -6,6 +6,7 @@ import {
 import type {Collection, CollectionItem} from '../collections/collection-store'
 import type {CollectionDestination, CollectionRequestLink, EditorState} from '../history/request-state'
 import {resolveRequestName} from '../history/request-state'
+import {protocolSettingsText} from '../requests/protocol-settings'
 import {importPostmanCollection} from '../collections/postman-converter'
 import {EnvironmentsEditor} from './EnvironmentsEditor'
 import {collectionKindIcon, COLLECTION_ROOT_ICON, FOLDER_ICON} from './collection-icons'
@@ -30,14 +31,14 @@ function editorValues(editor: EditorState): string {
   return JSON.stringify([
     editor.name, editor.method, editor.url, rows(editor.params), rows(editor.headers),
     editor.body, editor.bodyType, editor.authType, editor.description, editor.itemDescription,
-    fields, examples,
+    fields, examples, protocolSettingsText(editor.protocolSettings),
     Object.entries(editor.authValues).sort(([a], [b]) => a.localeCompare(b))
   ])
 }
 
 /** An untouched editor (on startup or after Clear) has only default controls and blank inputs. */
 function isEmptyEditor(editor: EditorState): boolean {
-  if (editor.fields?.length) return false
+  if (editor.fields?.length || Object.keys(editor.protocolSettings ?? {}).length) return false
   return !editor.description && !editor.examples?.length && !editor.name && !editor.url && !editor.body && editor.method === 'GET' && editor.bodyType === 'json'
     && ['none', 'bearer'].includes(editor.authType)
     && [...editor.params, ...editor.headers].every((row) => row.enabled && !row.key && !row.value && !row.description)

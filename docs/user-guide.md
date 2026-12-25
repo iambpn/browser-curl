@@ -1,12 +1,15 @@
 # User guide
 
 For the first steps, see [Usage](../README.md#usage). For saved requests and variables, see [Collections and environments](collections.md).
+For what browsercurl cannot do, see [Limitations](limitations.md).
 
 ## Request editor
 
 Set the HTTP method, URL, query parameters, headers, and body. Keep disabled rows for later use.
 Press **Ctrl+Enter** or **Command+Enter** to send the request.
 Select **Clear** to empty the editor and visible response. Saved history and running requests remain available.
+
+A request stops after 30 seconds. browsercurl does not use the cookies of your browser. To send a cookie, add a **Cookie** header.
 
 ### Request body
 
@@ -24,10 +27,53 @@ browsercurl remembers only the names of the selected files. When you reopen a re
 ### Authorization
 
 Use Bearer tokens, Basic auth, API keys in headers or query parameters, or a custom Authorization header.
+The value in this tab replaces a header or query parameter with the same name.
+
+Enter an API key in this tab, not in the **Headers** tab. browsercurl then does not send the key to another server after a redirect.
+
+### Request settings
+
+Open the **Settings** tab to change how one request is sent:
+
+- **Follow redirects:** Turn this off to stop at a redirect and see its status and target address.
+- **Maximum redirects:** Set how many redirects to follow before the request stops with a message. The default is 20.
+- **Keep the original method:** Repeat the method and body after a redirect. By default, a POST becomes a GET after a 301, 302, or 303 redirect.
+- **Keep authorization on another host:** Send the Authorization header again after a redirect to another host, port, or protocol. This can expose your token to another server.
+- **Remove the referrer on redirect:** Send your Referer header only with the first request.
+- **Encode the URL:** Turn this off to send query parameters as you enter them. The browser still encodes the path, spaces, quotes, and letters such as é.
+- **Turn off automatic headers:** Select headers that the browser must not send. A value that you enter in the **Headers** tab is still sent. Host, Connection, Content-Length, Cache-Control, and Pragma always stay.
+
+Select **Save** to keep the settings in the collection. These settings are different from the extension settings behind the gear button.
+
+A request inherits the settings of its imported folders and collection. Its own values override them.
+The tab marks imported settings that a browser extension cannot use, such as `strictSSL`, as **not applied**.
+
+### Headers after a redirect
+
+A server can redirect your request to another server. browsercurl then removes the headers that can hold your login:
+
+| Header that you enter | Same host and port | Another host or port |
+| --- | --- | --- |
+| Cookie | Sent | Not sent |
+| API key header from the **Authorization** tab | Sent | Not sent |
+| Authorization | Sent, if the protocol stays the same | Not sent, unless **Keep authorization on another host** is on |
+| Referer | Changes to the previous address | Changes to the previous address without its query |
+| User-Agent | Sent | Sent |
+| Origin, DNT, Date, Accept-Charset, and `Sec-` headers | Sent | Not always sent |
+| All other headers | Sent | Sent |
+
+A redirect from `https` to `http` counts as another host. A note in the response names the login headers that were not sent.
+
+If a request fails after a redirect because a login header is missing:
+
+1. Read the note and **Final URL** in the response.
+2. Check that you trust the server in **Final URL**.
+3. Enter that address in the URL field and send the request again.
 
 ### cURL import
 
 Paste a command into the URL field to fill the editor. Review import warnings and select **Undo** to restore the earlier values.
+Some options, such as form uploads with `-F`, are not imported. See [cURL import limitations](limitations.md#curl-import).
 
 ## Background requests
 
@@ -36,12 +82,14 @@ Requests keep running after the panel closes. Reopen the panel to view the resul
 ## Response viewer
 
 Inspect status, headers, size, and duration. Switch between raw text and formatted JSON, then copy the result. You can resize the response area.
+**Final URL** shows the address that sent the response, after all redirects. The browser hides the `Set-Cookie` header, so the **Headers** tab does not show it.
 
 ### Request tab
 
 The **Request** tab shows the method, URL, headers, and body that were sent.
 The headers come from the browser, so they include headers that the browser adds, such as User-Agent, Accept-Language, and Accept-Encoding.
 The browser does not report Host, Connection, Content-Length, Pragma, and Cache-Control, so the tab does not show them.
+After a redirect, the tab still shows the first request.
 
 When a send fails, such as for a timeout or a connection error, the Request tab is the only tab shown.
 
@@ -70,7 +118,7 @@ Binary bodies, such as images and PDFs, are not displayed or saved in history.
 
 ## Storage and permissions
 
-Drafts, collections, credentials, and the newest 100 history entries stay on this device. Optional disk sync exports collections to your chosen folder.
+Drafts, collections, credentials, and the newest 100 history entries stay on this device. They are saved without encryption in your browser profile. Optional disk sync exports collections to your chosen folder.
 Delete a history entry to remove its request and response. Removing the extension deletes its local data.
 
 HTTP/HTTPS access lets the extension send requests without web page CORS restrictions. The `storage` and `unlimitedStorage` permissions support local data.

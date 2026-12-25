@@ -1,6 +1,6 @@
 /** Collection env data and edits. Callers supply IDs and persist changes; no browser APIs are used here. */
 import type {EditorState} from '../history/request-state'
-import {editorUrlParts, encodeEditorParameter} from '../requests/editor-url.ts'
+import {editorUrlParts, readEditorQuery, encodeEditorParameter} from '../requests/editor-url.ts'
 
 export interface EnvVariable {
   name: string
@@ -181,8 +181,16 @@ export function resetMissingChosenEnv(collection: EnvLevel & {chosenEnv?: string
 
 export type EnvResolution = {editor: EditorState; missing?: never} | {missing: string[]; editor?: never}
 
-/** Resolve a current editor snapshot without changing the source snapshot. */
-export function resolveEditor(chain: readonly (LevelEnv | undefined)[], chosenEnv: string | null, editor: EditorState): EnvResolution {
+/**
+ * Resolve a current editor snapshot without changing the source snapshot.
+ * isLiteralQuery keeps query text from a URL variable as entered, for requests that turn off URL encoding.
+ */
+export function resolveEditor(
+  chain: readonly (LevelEnv | undefined)[],
+  chosenEnv: string | null,
+  editor: EditorState,
+  isLiteralQuery = false
+): EnvResolution {
   const values = new Map<string, string>()
   if (chosenEnv !== null) {
     for (const env of chain) {
@@ -218,8 +226,8 @@ export function resolveEditor(chain: readonly (LevelEnv | undefined)[], chosenEn
   resolveRows(resolved.headers)
   // A URL value can supply its own query. Add those rows after replacement to preserve one-pass semantics.
   const introduced = editorUrlParts(resolvedAddress)
-  const introducedParams = new URLSearchParams(introduced.search.replace(/\{\{[^{}]*\}\}/g, encodeURIComponent))
-  resolved.params.unshift(...Array.from(introducedParams, ([key, value]) => ({enabled: true, key, value})))
+  const introducedParams = readEditorQuery(introduced.search, isLiteralQuery)
+  resolved.params.unshift(...introducedParams.map(([key, value]) => ({enabled: true, key, value})))
   if (search) {
     const query = resolved.params.filter((row) => row.enabled && row.key.trim())
       .map((row) => `${encodeEditorParameter(row.key)}=${encodeEditorParameter(row.value)}`).join('&')

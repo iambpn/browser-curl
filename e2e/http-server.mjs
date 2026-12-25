@@ -86,6 +86,18 @@ export class TestHttpServer {
       response.end()
       return
     }
+    if (url.pathname === '/redirect-to') {
+      const status = Number(url.searchParams.get('status') ?? 302)
+      response.writeHead(status, {Location: url.searchParams.get('to'), 'X-Redirect-Header': 'visible'})
+      response.end('redirect body')
+      return
+    }
+    if (url.pathname === '/loop') {
+      const count = Number(url.searchParams.get('count') ?? 0)
+      response.writeHead(302, {Location: `/loop?count=${count + 1}`})
+      response.end()
+      return
+    }
     response.setHeader('Content-Type', 'application/json; charset=utf-8')
     response.setHeader('X-Test-Response', 'preserved')
     if (url.pathname === '/gzip') {

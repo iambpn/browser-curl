@@ -172,7 +172,7 @@ async function workerRestart({extension, api}) {
   await expect.poll(requestArrived).toBe(true)
   const before = await panel.evaluate(storedHistory)
   const activeRules = await panel.evaluate(sessionRules)
-  expect(activeRules).toHaveLength(1)
+  expect(activeRules).toHaveLength(2)
   const session = await extension.context.newCDPSession(panel)
   const versions = new Map()
   const workerPrefix = `chrome-extension://${extension.extensionId}/`

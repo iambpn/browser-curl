@@ -21,6 +21,7 @@ A REST API client in the browser sidebar for Chromium and Firefox. Send HTTP req
 
 - **Request editor:** Set the method, URL, query parameters, headers, body, and authorization. Send JSON, text, or forms with files.
 - **cURL import:** Paste a cURL command into the URL field to fill the editor.
+- **Request settings:** Control redirects, automatic headers, and URL encoding for each request. See [Request settings](docs/user-guide.md#request-settings).
 - **Collections:** Save requests in collections and nested folders.
 - **Descriptions and examples:** Describe your requests and save example responses. See [Descriptions and examples](docs/collections.md#descriptions-and-examples).
 - **Postman compatibility:** Import Postman Collection v2.0 and v2.1 files, and export collections as v2.1 files. See [what the import keeps and drops](docs/collections.md#import-from-postman).
@@ -67,6 +68,16 @@ Select **Save as** to keep a request in a collection, then **Collections** to op
 
 Select the gear button to change response limits. In Chrome or Edge, you can also set up automatic disk sync there. See the [user guide](docs/user-guide.md) for all controls.
 
+### Before you start
+
+- **Cookies:** browsercurl does not use the cookies of your browser. Add a **Cookie** header to send one.
+- **Redirects:** browsercurl does not send your login headers to another server by default. A note in the response names them.
+- **API keys:** Enter them in the **Authorization** tab, so a redirect cannot send them to another server.
+- **Timeout:** A request stops after 30 seconds.
+- **Credentials:** Saved requests and exported files contain your tokens and passwords without encryption.
+
+See [Limitations](docs/limitations.md) for everything that browsercurl cannot do.
+
 ## Storage and permissions
 
 Drafts, collections, credentials, and history stay on this device. Optional disk sync exports collections to your chosen folder.
@@ -77,6 +88,7 @@ See [Storage and permissions](docs/user-guide.md#storage-and-permissions) for ea
 
 - [User guide](docs/user-guide.md): Requests, responses, history, disk sync, response limits, and permissions.
 - [Collections and environments](docs/collections.md): Saved requests, variables, and Postman import and export.
+- [Limitations](docs/limitations.md): What browsercurl cannot do, differences from Postman, and what to do instead.
 - [Install release packages](docs/install-packages.md): Manual installation of ZIP, XPI, and CRX files.
 - [Development](docs/development.md): Setup, local runs, builds, tests, and source layout.
 - [Releasing](docs/releasing.md): Packaging, signing keys, and release steps.

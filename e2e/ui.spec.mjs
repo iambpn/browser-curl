@@ -76,13 +76,13 @@ async function keyboardActions({extension, api}) {
   await expect(headers).toBeFocused()
   await expect(headers).toHaveAttribute('aria-selected', 'true')
   await panel.keyboard.press('End')
+  const settings = panel.locator('#protocol-tab')
+  await expect(settings).toBeFocused()
+  await expectVisible(panel, '#protocol-panel')
+  await panel.keyboard.press('ArrowLeft')
   const docs = panel.locator('#docs-tab')
   await expect(docs).toBeFocused()
   await expectVisible(panel, '#docs-panel')
-  await panel.keyboard.press('ArrowLeft')
-  const auth = panel.locator('#auth-tab')
-  await expect(auth).toBeFocused()
-  await expectVisible(panel, '#auth-panel')
   await panel.keyboard.press('Home')
   await expect(params).toBeFocused()
   await panel.keyboard.press('Control+Enter')
@@ -239,3 +239,21 @@ async function projectLinks({extension}) {
   }
 }
 test('links the sidebar and settings footers to the GitHub repository', projectLinks)
+
+/** Return true when every header button is inside the panel and no button text wraps. */
+function headerFits() {
+  const header = document.querySelector('.app-header')
+  const rightEdge = window.innerWidth - Number.parseFloat(getComputedStyle(header).paddingRight)
+  const buttons = Array.from(header.querySelectorAll('button'), (button) => button.getBoundingClientRect())
+  return buttons.every(({right, height}) => right <= rightEdge + 1 && height <= 40)
+}
+
+/** Check the header at the widths where its layout changes and between them. */
+async function headerWidths({extension}) {
+  const panel = await extension.openPanel()
+  for (const width of [320, 360, 400, 402, 415, 416, 420, 460, 500, 510, 511, 600]) {
+    await panel.setViewportSize({width, height: 900})
+    expect(await panel.evaluate(headerFits), `${width} px`).toBe(true)
+  }
+}
+test('keeps every header button visible at each panel width', headerWidths)

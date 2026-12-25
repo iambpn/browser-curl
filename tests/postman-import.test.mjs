@@ -275,7 +275,7 @@ test('keeps descriptions and examples while warning about scripts and protocol s
   assert.equal(editor.examples[0].name, 'Example')
   assert.equal(second.editor.examples[0].name, 'Other example')
   assert.match(warnings[0], /Scripts and events.*Example API/)
-  assert.match(warnings[1], /Protocol profile settings/)
+  assert.match(warnings[1], /^The protocol setting disableBodyPruning is kept for export but not applied for: Example API \/ Folder \/ First\.$/)
   const output = exportPostmanCollection(collection)
   const imported = importPostmanCollection(output.json)
   assert.deepEqual(imported.collection.requests[0].requests[0].editor.examples, editor.examples)

@@ -1,4 +1,5 @@
 /** Build HTTP requests from the request editor values. */
+import type {ProtocolOptions} from './protocol-settings'
 import type {RequestAuthorization, RequestDraft} from './request-types'
 
 /** Encode Basic credentials as UTF-8 bytes before converting them to Base64. */
@@ -12,10 +13,40 @@ function encodeBasicCredentials(username: string, password: string): string {
   return btoa(binary)
 }
 
+/** The query changes that request building needs. URLSearchParams encodes the text. LiteralQuery keeps it. */
+interface QueryBuilder {
+  append(key: string, value: string): void
+  set(key: string, value: string): void
+}
+
+/** Collect query parameters as entered, without percent-encoding. */
+class LiteralQuery implements QueryBuilder {
+  private entries: {key: string; value: string}[] = []
+
+  /** Add a parameter after the existing ones. */
+  append(key: string, value: string): void {
+    this.entries.push({key, value})
+  }
+
+  /** Replace the first parameter with this key and remove the others, or add a new parameter. */
+  set(key: string, value: string): void {
+    const index = this.entries.findIndex((entry) => entry.key === key)
+    const others = this.entries.filter((entry) => entry.key !== key)
+    const position = index === -1 ? others.length : index
+    others.splice(position, 0, {key, value})
+    this.entries = others
+  }
+
+  /** Join the parameters into query text. */
+  toString(): string {
+    return this.entries.map(({key, value}) => `${key}=${value}`).join('&')
+  }
+}
+
 /** Apply the selected authorization after manual headers and query parameters. */
 function applyAuthorization(
   authorization: RequestAuthorization,
-  url: URL,
+  query: QueryBuilder,
   headers: Headers
 ): void {
   switch (authorization.type) {
@@ -35,7 +66,7 @@ function applyAuthorization(
       const key = authorization.key.trim()
       if (!key) throw new Error('Enter a key name in the Authorization tab.')
       if (authorization.location === 'query') {
-        url.searchParams.set(key, authorization.value)
+        query.set(key, authorization.value)
       } else {
         headers.set(key, authorization.value)
       }
@@ -60,6 +91,11 @@ export function parseRequestUrl(address: string): URL {
   return url
 }
 
+/** Return true when the settings of the request turn off the automatic Content-Type header. */
+export function isContentTypeOff(protocol: ProtocolOptions | undefined): boolean {
+  return protocol?.disabledHeaders?.includes('content-type') ?? false
+}
+
 /** Build form data in row order and require fresh file selections before sending. */
 function formBody(draft: RequestDraft, headers: Headers): FormData | string {
   const multipart = draft.bodyType === 'formdata'
@@ -76,22 +112,28 @@ function formBody(draft: RequestDraft, headers: Headers): FormData | string {
       for (const file of files) form.append(row.key, file)
     }
   }
+  const isTypeOff = isContentTypeOff(draft.protocol)
   if (multipart) {
-    headers.delete('Content-Type')
+    if (!isTypeOff) headers.delete('Content-Type')
     return form
   }
-  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/x-www-form-urlencoded')
+  if (!isTypeOff && !headers.has('Content-Type')) headers.set('Content-Type', 'application/x-www-form-urlencoded')
   return encoded.toString()
 }
 
-/** Build a fetch request from enabled rows without changing the editor values. */
+/**
+ * Build a fetch request from enabled rows without changing the editor values.
+ * Protocol settings can turn off query encoding and the default Content-Type.
+ */
 export function buildRequest(draft: RequestDraft): {url: URL; init: RequestInit} {
   const url = parseRequestUrl(draft.url)
   url.search = ''
   url.hash = ''
+  const literalQuery = draft.protocol?.disableUrlEncoding ? new LiteralQuery() : undefined
+  const query: QueryBuilder = literalQuery ?? url.searchParams
   for (const entry of draft.params) {
     if (entry.enabled && entry.key.trim()) {
-      url.searchParams.append(entry.key, entry.value)
+      query.append(entry.key, entry.value)
     }
   }
 
@@ -101,7 +143,8 @@ export function buildRequest(draft: RequestDraft): {url: URL; init: RequestInit}
       headers.append(entry.key.trim(), entry.value)
     }
   }
-  applyAuthorization(draft.authorization, url, headers)
+  applyAuthorization(draft.authorization, query, headers)
+  if (literalQuery) url.search = literalQuery.toString()
 
   const init: RequestInit = {method: draft.method, headers, credentials: 'omit'}
   const allowsBody = draft.method !== 'GET' && draft.method !== 'HEAD'
@@ -110,7 +153,7 @@ export function buildRequest(draft: RequestDraft): {url: URL; init: RequestInit}
     init.body = formBody(draft, headers)
   } else if (allowsBody && draft.body) {
     if (draft.bodyType === 'json') JSON.parse(draft.body)
-    if (!headers.has('Content-Type')) {
+    if (!isContentTypeOff(draft.protocol) && !headers.has('Content-Type')) {
       const contentType = draft.bodyType === 'json' ? 'application/json' : 'text/plain'
       headers.set('Content-Type', contentType)
     }

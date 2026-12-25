@@ -90,6 +90,7 @@
               <button id="body-tab" type="button" role="tab" aria-selected="false" aria-controls="body-panel" tabindex="-1">Body</button>
               <button id="auth-tab" type="button" role="tab" aria-selected="false" aria-controls="auth-panel" tabindex="-1">Authorization</button>
               <button id="docs-tab" type="button" role="tab" aria-selected="false" aria-controls="docs-panel" tabindex="-1">Docs</button>
+              <button id="protocol-tab" type="button" role="tab" aria-selected="false" aria-controls="protocol-panel" tabindex="-1">Settings <span id="settings-count" class="count" hidden>0</span></button>
             </div>
 
             <div class="request-panels">
@@ -104,6 +105,72 @@
                   <button id="save-example" type="button" class="text-button" disabled>Save response</button>
                 </div>
                 <p class="help-text" id="example-help">Save complete text responses with their headers. Check for sensitive data before exporting. Save the request to keep changes in the collection.</p>
+              </section>
+              <section id="protocol-panel" role="tabpanel" aria-labelledby="protocol-tab" hidden>
+                <div class="panel-heading"><h2>Request settings</h2></div>
+                <div class="setting-list">
+                  <div class="setting-row">
+                    <div>
+                      <label class="setting-label" for="follow-redirects">Follow redirects</label>
+                      <p id="follow-redirects-help" class="help-text">Off stops at the redirect and shows its status and target address.</p>
+                      <p class="help-text setting-source" data-setting-source="followRedirects" hidden></p>
+                    </div>
+                    <select id="follow-redirects" class="compact-select" data-protocol-setting="followRedirects" aria-describedby="follow-redirects-help"><option value="">Default</option><option value="true">On</option><option value="false">Off</option></select>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <label class="setting-label" for="max-redirects">Maximum redirects</label>
+                      <p id="max-redirects-help" class="help-text">The request stops with a message after this number of redirects.</p>
+                      <p class="help-text setting-source" data-setting-source="maxRedirects" hidden></p>
+                    </div>
+                    <input id="max-redirects" class="compact-select" type="text" inputmode="numeric" maxlength="4" autocomplete="off" aria-describedby="max-redirects-help" />
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <label class="setting-label" for="keep-method">Keep the original method</label>
+                      <p id="keep-method-help" class="help-text">On repeats the method and body after a redirect. By default, a POST becomes a GET after a 301, 302, or 303 redirect.</p>
+                      <p class="help-text setting-source" data-setting-source="followOriginalHttpMethod" hidden></p>
+                    </div>
+                    <select id="keep-method" class="compact-select" data-protocol-setting="followOriginalHttpMethod" aria-describedby="keep-method-help"><option value="">Default</option><option value="true">On</option><option value="false">Off</option></select>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <label class="setting-label" for="keep-authorization">Keep authorization on another host</label>
+                      <p id="keep-authorization-help" class="help-text">On sends the Authorization header again when a redirect goes to a different host, port, or protocol.</p>
+                      <p id="keep-authorization-warning" class="setting-warning">Warning: this can expose your token to another server.</p>
+                      <p class="help-text setting-source" data-setting-source="followAuthorizationHeader" hidden></p>
+                    </div>
+                    <select id="keep-authorization" class="compact-select" data-protocol-setting="followAuthorizationHeader" aria-describedby="keep-authorization-help keep-authorization-warning"><option value="">Default</option><option value="true">On</option><option value="false">Off</option></select>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <label class="setting-label" for="remove-referrer">Remove the referrer on redirect</label>
+                      <p id="remove-referrer-help" class="help-text">Off replaces your Referer header with the previous address after a redirect. On sends it only with the first request.</p>
+                      <p class="help-text setting-source" data-setting-source="removeRefererHeaderOnRedirect" hidden></p>
+                    </div>
+                    <select id="remove-referrer" class="compact-select" data-protocol-setting="removeRefererHeaderOnRedirect" aria-describedby="remove-referrer-help"><option value="">Default</option><option value="true">On</option><option value="false">Off</option></select>
+                  </div>
+                  <div class="setting-row">
+                    <div>
+                      <label class="setting-label" for="url-encoding">Encode the URL</label>
+                      <p id="url-encoding-help" class="help-text">Off sends query parameters as you enter them. The browser still encodes spaces, quotes, and letters such as é.</p>
+                      <p class="help-text setting-source" data-setting-source="disableUrlEncoding" hidden></p>
+                    </div>
+                    <select id="url-encoding" class="compact-select" data-protocol-setting="disableUrlEncoding" aria-describedby="url-encoding-help"><option value="">Default</option><option value="false">On</option><option value="true">Off</option></select>
+                  </div>
+                  <fieldset class="setting-headers">
+                    <legend class="setting-label">Turn off automatic headers</legend>
+                    <p class="help-text">The browser does not send the selected headers. A value in the Headers tab is still sent. Host, Connection, Content-Length, Cache-Control, and Pragma always stay.</p>
+                    <p class="help-text setting-source" data-setting-source="disabledSystemHeaders" hidden></p>
+                    <div id="automatic-headers" class="automatic-headers"></div>
+                    <button id="inherit-automatic-headers" class="text-button" type="button" hidden>Use inherited headers</button>
+                  </fieldset>
+                </div>
+                <div id="unapplied-settings" hidden>
+                  <div class="panel-heading"><h2>Other imported settings</h2></div>
+                  <ul id="unapplied-settings-list" class="setting-list"></ul>
+                  <p class="help-text">BrowserCurl keeps these Postman settings for export, but they do not change the request.</p>
+                </div>
               </section>
               <section id="params-panel" role="tabpanel" aria-labelledby="params-tab">
                 <div class="panel-heading"><h2>Query parameters</h2><button class="text-button add-button" type="button" data-add="params">+ Add</button></div>
@@ -249,7 +316,7 @@
       <div id="collection-import-notice" class="import-notice" role="status" hidden>
         <div class="import-message">
           <p id="collection-import-summary"></p>
-          <p id="collection-import-warning-title" class="import-warning-title">These parts of the collection were dropped:</p>
+          <p id="collection-import-warning-title" class="import-warning-title">BrowserCurl does not use these parts of the collection:</p>
           <ul id="collection-import-warnings" class="import-warnings" aria-labelledby="collection-import-warning-title"></ul>
         </div>
         <div class="import-actions">
@@ -355,6 +422,7 @@
         <span class="help-text"></span>
       </div>
     </template>
+    <template id="unapplied-setting-template"><li class="setting-row"><div><code></code><p class="help-text"></p></div><span class="setting-badge">not applied</span></li></template>
     <template id="entry-template"><div class="entry-row"><input type="checkbox" data-field="enabled" checked /><input type="text" data-field="key" placeholder="Key" spellcheck="false" autocomplete="off" /><input type="text" data-field="value" placeholder="Value" spellcheck="false" autocomplete="off" /><button type="button" data-remove class="remove-button" title="Remove row">×</button><details class="row-notes"><summary>Description</summary><textarea rows="2" class="auth-input"></textarea></details></div></template>
     <script type="module" src="./scripts.ts"></script>
   </body>

@@ -1,5 +1,6 @@
 /** Messages that the sidebar and the background request runner exchange through a runtime port. */
 import type {SentEditorState} from '../history/request-state'
+import type {ProtocolOptions} from './protocol-settings'
 
 /** The runtime port name for one HTTP request. The sidebar opens one port for each request. */
 export const HTTP_REQUEST_PORT = 'browsercurl.http-request'
@@ -16,6 +17,17 @@ export interface HttpRequestPayload {
   url: string
   headers: HeaderPair[]
   body?: string
+  /** Protocol settings that change this send. Missing when the request is sent the default way. */
+  protocol?: ProtocolOptions
+  /** Headers that hold credentials, in addition to Authorization and Cookie. */
+  credentialHeaders?: string[]
+}
+
+/** Credential headers that a redirect did not send to its target, with lowercase names. */
+export interface WithheldHeaders {
+  names: string[]
+  /** The protocol, host, and port of the target. */
+  origin: string
 }
 
 /**
@@ -37,6 +49,10 @@ export interface HttpResponsePayload {
   isBinary: boolean
   /** True only in history, when history did not save the body because the body was larger than the history limit. */
   isBodyOmitted?: boolean
+  /** The address of a redirect that the request did not follow. The browser does not provide the redirect's body. */
+  redirectTarget?: string
+  /** One entry for each redirect that left out credential headers. Missing when every redirect sent them all. */
+  withheldHeaders?: WithheldHeaders[]
 }
 
 /** A temporary Base64 part of one upload, delivered in order before its send message. */

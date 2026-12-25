@@ -44,27 +44,29 @@ When you send a request, browsercurl replaces each `{{name}}` with a value from 
 3. The collection.
 
 If a value is empty, browsercurl checks the next level. If no level has a value, browsercurl does not send the request.
+Variables work only in requests that belong to a collection. In other requests, `{{name}}` is sent as text.
 
 ## Import from Postman
 
 In **Collections**, select **Import** and choose a Postman Collection v2.0 or v2.1 JSON file.
-The import keeps supported authorization, disabled rows, form bodies, descriptions, and saved examples. It copies collection and folder authorization into the requests.
+The import keeps supported authorization, disabled rows, form bodies, descriptions, saved examples, and protocol settings. It copies collection and folder authorization into the requests.
 For file uploads, the import keeps only the file names. Select the files again before you send the request.
 
 Import warnings list these dropped parts:
 
 - Scripts
-- Protocol settings
-- Unsupported body or authorization types
+- Unsupported body or authorization types, such as GraphQL and OAuth 2.0
 
-The import also drops other fields that it does not recognize.
+The import also drops other fields that it does not recognize. Path variables such as `:id` lose their value without a warning. See [Postman import limitations](limitations.md#postman-import).
+
+Requests inherit the protocol settings (`protocolProfileBehavior`) of their folders and collection. The warnings also list settings that browsercurl keeps for export but cannot apply. See [Request settings](user-guide.md#request-settings).
 
 Variables on a collection, folder, or request become base names at that level. Enabled variables with a value also go into a fork named `imported`.
 If the import creates an `imported` fork, the collection uses it. Otherwise, the collection uses **No env**.
 
 ## Export to Postman
 
-In **Collections**, select **Export** on a collection to create a Postman Collection v2.1 JSON file. The export includes supported authorization, disabled rows, form bodies, descriptions, and saved examples.
+In **Collections**, select **Export** on a collection to create a Postman Collection v2.1 JSON file. The export includes supported authorization, disabled rows, form bodies, descriptions, saved examples, and every protocol setting.
 
 - **Credentials:** The file contains the credentials saved in the requests. browsercurl asks you to confirm this before the export.
 - **Examples:** Saved examples can contain sensitive data from responses. Check them before you share the file.
