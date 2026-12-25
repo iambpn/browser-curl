@@ -4,9 +4,22 @@ For the first steps, see [Usage](../README.md#usage). For saved requests and var
 
 ## Request editor
 
-Set the HTTP method, URL, query parameters, headers, and JSON or text body. Keep disabled rows for later use.
+Set the HTTP method, URL, query parameters, headers, and body. Keep disabled rows for later use.
 Press **Ctrl+Enter** or **Command+Enter** to send the request.
 Select **Clear** to empty the editor and visible response. Saved history and running requests remain available.
+
+### Request body
+
+In the **Body** tab, choose one of these formats:
+
+- **JSON** or **Text:** Enter the body in the editor.
+- **URL-encoded:** Add a row for each form field.
+- **Form-data:** Add a row for each form field. Set a row to **File** to upload one or more files.
+
+GET and HEAD requests do not send a body.
+A Content-Type in the **Headers** tab overrides the default value for each format except **Form-data**. For **Form-data**, browsercurl always sets the Content-Type.
+
+browsercurl remembers only the names of the selected files. When you reopen a request, select the files again before you send it.
 
 ### Authorization
 

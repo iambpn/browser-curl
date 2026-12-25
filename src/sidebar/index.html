@@ -89,9 +89,22 @@
               <button id="headers-tab" type="button" role="tab" aria-selected="false" aria-controls="headers-panel" tabindex="-1">Headers <span id="headers-count" class="count" hidden>0</span></button>
               <button id="body-tab" type="button" role="tab" aria-selected="false" aria-controls="body-panel" tabindex="-1">Body</button>
               <button id="auth-tab" type="button" role="tab" aria-selected="false" aria-controls="auth-panel" tabindex="-1">Authorization</button>
+              <button id="docs-tab" type="button" role="tab" aria-selected="false" aria-controls="docs-panel" tabindex="-1">Docs</button>
             </div>
 
             <div class="request-panels">
+              <section id="docs-panel" role="tabpanel" aria-labelledby="docs-tab" hidden>
+                <div class="panel-heading"><h2><label for="description">Request description</label></h2></div>
+                <textarea id="description" class="auth-input" rows="3" placeholder="Describe this request…"></textarea>
+                <label id="item-notes" class="field-label" hidden>Item description<textarea id="item-description" class="auth-input" rows="3"></textarea></label>
+                <div class="panel-heading"><h2>Saved examples</h2></div>
+                <div id="examples"></div>
+                <div class="example-actions">
+                  <input id="example-name" aria-label="Example name" class="auth-input" placeholder="Example name" />
+                  <button id="save-example" type="button" class="text-button" disabled>Save response</button>
+                </div>
+                <p class="help-text" id="example-help">Save complete text responses with their headers. Check for sensitive data before exporting. Save the request to keep changes in the collection.</p>
+              </section>
               <section id="params-panel" role="tabpanel" aria-labelledby="params-tab">
                 <div class="panel-heading"><h2>Query parameters</h2><button class="text-button add-button" type="button" data-add="params">+ Add</button></div>
                 <div class="entry-table"><div class="entry-heading" aria-hidden="true"><span></span><span>KEY</span><span>VALUE</span><span></span></div><div id="params-rows"></div></div>
@@ -103,8 +116,15 @@
                 <p class="help-text">Cookie, Origin, Referer, and User-Agent are sent as you enter them. The browser sets Host, Content-Length, and Connection.</p>
               </section>
               <section id="body-panel" role="tabpanel" aria-labelledby="body-tab" hidden>
-                <div class="panel-heading"><h2>Request body</h2><select id="body-type" class="compact-select" aria-label="Body format"><option value="json">JSON</option><option value="text">Text</option></select></div>
+                <div class="panel-heading"><h2>Request body</h2><select id="body-type" class="compact-select" aria-label="Body format"><option value="json">JSON</option><option value="text">Text</option><option value="urlencoded">URL-encoded</option><option value="formdata">Form-data</option></select></div>
                 <p id="body-note" class="body-note" role="status">GET requests do not send a body. Select POST, PUT, PATCH, DELETE, or OPTIONS to enable the editor.</p>
+                <fieldset id="form-fields" hidden>
+                  <div class="entry-table">
+                    <div class="entry-heading"><span></span><span>KEY</span><span>VALUE</span><span></span></div>
+                    <div id="fields-rows"></div>
+                  </div>
+                  <button class="text-button add-button" type="button" data-add="fields">+ Add field</button>
+                </fieldset>
                 <textarea id="request-body" aria-label="Request body" aria-describedby="body-note body-content-type" placeholder="GET requests do not send a body." spellcheck="false" disabled></textarea>
                 <p id="body-content-type" class="help-text">Default Content-Type: application/json. A Content-Type in the Headers tab overrides this value.</p>
               </section>
@@ -317,7 +337,25 @@
         </button>
       </li>
     </template>
-    <template id="entry-template"><div class="entry-row"><input type="checkbox" data-field="enabled" checked /><input type="text" data-field="key" placeholder="Key" spellcheck="false" autocomplete="off" /><input type="text" data-field="value" placeholder="Value" spellcheck="false" autocomplete="off" /><button type="button" data-remove class="remove-button" title="Remove row">×</button></div></template>
+    <dialog id="notes-dialog" class="history-dialog" aria-labelledby="notes-title">
+      <div class="history-heading"><h2 id="notes-title">Description</h2></div>
+      <form class="save-as-form" id="notes-form">
+        <textarea class="auth-input" id="level-notes" aria-label="Description" rows="6"></textarea>
+        <p id="notes-error" class="request-error" role="alert" hidden></p>
+        <div class="save-as-actions">
+          <button type="button" class="text-button" id="cancel-notes">Cancel</button>
+          <button type="submit" class="send-button">Save description</button>
+        </div>
+      </form>
+    </dialog>
+    <template id="upload-template">
+      <div class="upload-options">
+        <select aria-label="Field type" class="compact-select"><option value="text">Text</option><option value="file">File</option></select>
+        <input type="file" aria-label="Select files" multiple hidden />
+        <span class="help-text"></span>
+      </div>
+    </template>
+    <template id="entry-template"><div class="entry-row"><input type="checkbox" data-field="enabled" checked /><input type="text" data-field="key" placeholder="Key" spellcheck="false" autocomplete="off" /><input type="text" data-field="value" placeholder="Value" spellcheck="false" autocomplete="off" /><button type="button" data-remove class="remove-button" title="Remove row">×</button><details class="row-notes"><summary>Description</summary><textarea rows="2" class="auth-input"></textarea></details></div></template>
     <script type="module" src="./scripts.ts"></script>
   </body>
 </html>

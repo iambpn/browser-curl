@@ -1,7 +1,7 @@
 /** In-panel collection browsing and Save as forms. Collection writes stay in the side panel. */
 import {
   addCollectionFolder, addCollectionRequest, COLLECTION_INDEX_KEY, COLLECTION_KEY_PREFIX, createCollection,
-  deleteCollectionItem, exportCollection, findCollectionLevel, findCollectionRequest, listCollections, loadCollection, renameCollectionItem, saveImportedCollection, updateCollectionRequest
+  saveDescription, deleteCollectionItem, exportCollection, findCollectionLevel, findCollectionRequest, listCollections, loadCollection, renameCollectionItem, saveImportedCollection, updateCollectionRequest
 } from '../collections/collection-store'
 import type {Collection, CollectionItem} from '../collections/collection-store'
 import type {CollectionDestination, CollectionRequestLink, EditorState} from '../history/request-state'
@@ -19,20 +19,28 @@ function element<T extends HTMLElement>(selector: string): T {
 
 /** Compare complete editor values, treating an absent row group like the editor's default blank row. */
 function editorValues(editor: EditorState): string {
+  /** Compare the same fields regardless of storage property order. */
   const rows = (entries: EditorState['params']) => (entries.length ? entries : [{enabled: true, key: '', value: ''}])
-    .map(({enabled, key, value}) => [enabled, key, value])
+    .map(({enabled, key, value, description, fileNames}) => [enabled, key, value, description, fileNames])
+  const examples = editor.examples?.map(({name, code, status, body, header}) => {
+    const headers = Array.isArray(header) ? header.map((row) => [row?.key, row?.value]) : []
+    return [name, code, status, body, headers]
+  })
+  const fields = rows(editor.fields ?? [])
   return JSON.stringify([
     editor.name, editor.method, editor.url, rows(editor.params), rows(editor.headers),
-    editor.body, editor.bodyType, editor.authType,
+    editor.body, editor.bodyType, editor.authType, editor.description, editor.itemDescription,
+    fields, examples,
     Object.entries(editor.authValues).sort(([a], [b]) => a.localeCompare(b))
   ])
 }
 
 /** An untouched editor (on startup or after Clear) has only default controls and blank inputs. */
 function isEmptyEditor(editor: EditorState): boolean {
-  return !editor.name && !editor.url && !editor.body && editor.method === 'GET' && editor.bodyType === 'json'
+  if (editor.fields?.length) return false
+  return !editor.description && !editor.examples?.length && !editor.name && !editor.url && !editor.body && editor.method === 'GET' && editor.bodyType === 'json'
     && ['none', 'bearer'].includes(editor.authType)
-    && [...editor.params, ...editor.headers].every((row) => row.enabled && !row.key && !row.value)
+    && [...editor.params, ...editor.headers].every((row) => row.enabled && !row.key && !row.value && !row.description)
     && Object.entries(editor.authValues).every(([key, value]) => value === (key === 'api-key-location' ? 'header' : ''))
 }
 
@@ -387,6 +395,7 @@ export class CollectionsPanel {
       row.prepend(edit.input)
     }
     if (!isRequest) {
+      row.append(this.action('Description', () => this.editNotes(collection.id, item.id, name, item.description)))
       row.append(this.action('Add folder', () => this.showCreate(collection.id, item.id === collection.id ? undefined : item.id)))
     }
     row.append(this.action('Rename', () => this.renameItem(collection.id, item.id, name, row, button)))
@@ -414,6 +423,32 @@ export class CollectionsPanel {
     button.textContent = name
     button.addEventListener('click', run)
     return button
+  }
+
+  /** Edit collection and folder notes in a multiline dialog. */
+  private editNotes(id: string, levelId: string, name: string, description = ''): void {
+    const dialog = document.querySelector<HTMLDialogElement>('#notes-dialog')!
+    const input = dialog.querySelector<HTMLTextAreaElement>('textarea')!
+    const error = dialog.querySelector<HTMLElement>('#notes-error')!
+    dialog.querySelector('h2')!.textContent = `Description · ${name}`
+    input.value = description
+    error.hidden = true
+    dialog.querySelector<HTMLButtonElement>('#cancel-notes')!.onclick = () => dialog.close()
+    const panel = this
+    /** Persist the description before dismissing the editor. */
+    async function submitNotes(event: SubmitEvent): Promise<void> {
+      event.preventDefault()
+      try {
+        await saveDescription(id, levelId, input.value)
+        dialog.close()
+        await panel.render()
+      } catch {
+        error.hidden = false
+        error.textContent = 'Could not save the description. Try again.'
+      }
+    }
+    dialog.querySelector('form')!.onsubmit = submitNotes
+    dialog.showModal()
   }
 
   /** Commit inline on blur or Enter, and restore the saved name on empty input or Escape. */

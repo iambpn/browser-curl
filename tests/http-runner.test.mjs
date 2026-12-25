@@ -274,3 +274,22 @@ function contentTypes() {
   assert.equal(isTextContentType('application/pdf'), false)
 }
 test('detects text and binary content types', contentTypes)
+
+for (const [name, data] of [['incomplete', 'YQ=='], ['malformed', '!!']]) {
+  test(`rejects the ${name} multipart upload before fetch or history writes`, async (context) => {
+    const storage = storageFixture()
+    globalThis.chrome = storage.chrome
+    const network = context.mock.method(globalThis, 'fetch', () => new Response())
+    const handlers = createHttpRequestHandlers(withoutHeaderRules)
+    const {port, result} = requestPort()
+    handlers.handleHttpPort(port)
+    port.onMessage.emit({type: 'upload', data})
+    const saved = savedFixture()
+    port.onMessage.emit({type: 'send', id: saved.id, editor: saved.editor, request: saved.request, multipartBytes: 2})
+    const reply = await result
+    assert.equal(reply.type, 'error')
+    assert.equal(port.disconnected, true)
+    assert.equal(network.mock.callCount(), 0)
+    assert.equal(storage.values.has(HISTORY_KEY_PREFIX + saved.id), false)
+  })
+}

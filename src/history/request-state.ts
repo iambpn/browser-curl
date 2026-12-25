@@ -2,6 +2,15 @@
 import type {RequestEntry} from '../requests/request-types'
 import type {HttpRequestPayload, HttpResultMessage} from '../requests/http-messages'
 
+/** Postman examples retain their original response metadata for export. */
+export interface SavedExample {
+  name: string
+  status?: string
+  code?: number
+  header?: {key: string; value: string}[]
+  body?: string
+}
+
 /** Every editable value, including disabled rows and credentials for inactive authorization types. */
 export interface EditorState {
   name: string
@@ -11,6 +20,10 @@ export interface EditorState {
   headers: RequestEntry[]
   body: string
   bodyType: string
+  fields?: RequestEntry[]
+  description?: string
+  itemDescription?: string
+  examples?: SavedExample[]
   authType: string
   authValues: Record<string, string>
 }

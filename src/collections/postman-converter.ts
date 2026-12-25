@@ -6,7 +6,8 @@ import {addBaseName, createEnv, createFork, setForkValue} from '../env/env.ts'
 import type {LevelEnv} from '../env/env'
 
 export interface ImportedRequest {editor: EditorState; env?: LevelEnv}
-export interface ImportedFolder {name: string; requests: ImportedItem[]; env?: LevelEnv}
+/** An ordered group of Postman items with optional notes. */
+export interface ImportedFolder {description?: string; name: string; requests: ImportedItem[]; env?: LevelEnv}
 export type ImportedItem = ImportedRequest | ImportedFolder
 export interface ImportedCollection extends ImportedFolder {
   postmanId?: string
@@ -18,18 +19,20 @@ export function exportPostmanCollection(collection: ImportedCollection): {json: 
   collection.postmanId ||= crypto.randomUUID()
   const variables = (env?: LevelEnv): ObjectValue => env?.baseNames.length
     ? {variable: env.baseNames.map((key) => ({key, value: ''}))} : {}
+  /** Export folders recursively and include the examples attached to each request. */
   const items = (children: ImportedItem[]): ObjectValue[] => children.map((item) => {
-    if ('requests' in item) return {name: item.name, ...variables(item.env), item: items(item.requests)}
+    if ('requests' in item) return {name: item.name, description: item.description, ...variables(item.env), item: items(item.requests)}
     const editor = item.editor
     // The editor's blank rows are placeholders; sending also ignores keys with no text.
-    const query = editor.params.filter(({key}) => key.trim()).map(({enabled, key, value}) => ({
+    const query = editor.params.filter(({key}) => key.trim()).map(({enabled, key, value, description}) => ({
+      description,
       key: encodeQueryComponent(key), value: encodeQueryComponent(value), disabled: !enabled
     }))
     const header = editor.headers
       .filter(({key}) => editor.authType !== 'custom' || key.trim().toLowerCase() !== 'authorization')
-      .map(({enabled, key, value}) => ({key, value, disabled: !enabled}))
+      .map(({enabled, key, value, description}) => ({description, key, value, disabled: !enabled}))
     if (editor.authType === 'custom') {
-      header.push({key: 'Authorization', value: editor.authValues['custom-authorization'] ?? '', disabled: false})
+      header.push({description: undefined, key: 'Authorization', value: editor.authValues['custom-authorization'] ?? '', disabled: false})
     }
     // Query rows are authoritative, even when the URL field still has an older query string.
     // Postman's SDK uses structured components, not raw, when reading a URL object.
@@ -40,19 +43,79 @@ export function exportPostmanCollection(collection: ImportedCollection): {json: 
     const address = url.raw.slice(0, url.raw.length - hash.length - queryLength)
     const search = query.filter(({disabled}) => !disabled).map(({key, value}) => `${key}=${value}`).join('&')
     const raw = address + (search ? `?${search}` : '') + hash
-    return {name: editor.name, ...variables(item.env), request: {
+    return {name: editor.name, description: editor.itemDescription, response: editor.examples, ...variables(item.env), request: {
+      description: editor.description,
       method: editor.method, url: {...url, raw, query,
         ...(url.auth ? {auth: {user: url.auth[0], password: url.auth[1]}} : {})}, header,
-      body: {mode: 'raw', raw: editor.body, options: {raw: {language: editor.bodyType === 'json' ? 'json' : 'text'}}},
+      body: exportBody(editor),
       auth: exportAuth(editor)
     }}
   })
   const output: ObjectValue = {
-    info: {name: collection.name, _postman_id: collection.postmanId, schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'},
+    info: {name: collection.name, description: collection.description, _postman_id: collection.postmanId, schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'},
     ...variables(collection.env), item: items(collection.requests)
   }
   const name = collection.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
   return {json: JSON.stringify(output, null, 2), fileName: `${name}.postman_collection.json`}
+}
+
+/** Export raw text or ordered form fields without local file paths. */
+function exportBody(editor: EditorState): ObjectValue {
+  const mode = editor.bodyType
+  if (mode !== 'urlencoded' && mode !== 'formdata') {
+    const language = mode === 'json' ? 'json' : 'text'
+    return {mode: 'raw', raw: editor.body, options: {raw: {language}}}
+  }
+  const fields = editor.fields ?? []
+  const entries = fields.map(({key, value, enabled, description, fileNames}) => {
+    const row = {key, disabled: !enabled, description}
+    if (mode === 'urlencoded') return {...row, value}
+    if (!fileNames) return {...row, type: 'text', value}
+    const src = fileNames.length === 1 ? fileNames[0] : fileNames
+    return {...row, type: 'file', src}
+  })
+  return {mode, [mode]: entries}
+}
+
+/** Read plain text and Postman description objects. */
+function notes(value: unknown): {description?: string} {
+  const content = typeof value === 'string' ? value : object(value).content
+  return typeof content === 'string' ? {description: content} : {}
+}
+
+/** Remove the directory from an imported Windows or Unix upload path. */
+function fileName(path: unknown): string {
+  const components = text(path).split(/[\\/]/)
+  return components.pop() ?? ''
+}
+
+/** Strip upload directories from the original request in a parsed Postman response. */
+function importExample(entry: unknown) {
+  const example = object(entry)
+  const request = object(example.originalRequest)
+  const body = object(request.body)
+  const fields = Array.isArray(body.formdata) ? body.formdata.slice() : []
+  if (body.file) fields.push(object(body.file))
+  for (const field of fields) {
+    const row = object(field)
+    if (Array.isArray(row.src)) row.src = row.src.map(fileName)
+    else if (typeof row.src === 'string') row.src = fileName(row.src)
+  }
+  return {...example, name: text(example.name) || 'Example'}
+}
+
+/** Keep only display names from single or multiple Postman file references. */
+function formFields(value: unknown, multipart: boolean): RequestEntry[] {
+  const fields = rows(value)
+  if (!multipart || !Array.isArray(value)) return fields
+  for (const [index, field] of fields.entries()) {
+    const source = object(value[index])
+    if (source.type !== 'file') continue
+    const paths = Array.isArray(source.src) ? source.src : [source.src]
+    field.fileNames = paths.map(fileName).filter(Boolean)
+    field.value = ''
+  }
+  return fields
 }
 
 /** Postman query text is encoded; leave variable references intact for Postman to resolve. */
@@ -91,11 +154,12 @@ function text(value: unknown): string {
   return value == null ? '' : String(value)
 }
 
+/** Read ordered fields, including disabled rows and notes. */
 function rows(value: unknown): RequestEntry[] {
   if (!Array.isArray(value)) return []
   return value.map((entry) => {
     const row = object(entry)
-    return {enabled: row.disabled !== true, key: text(row.key), value: text(row.value)}
+    return {...notes(row.description), enabled: row.disabled !== true, key: text(row.key), value: text(row.value)}
   })
 }
 
@@ -195,8 +259,7 @@ export function importPostmanCollection(fileText: string): {collection: Imported
     for (const [key, part] of Object.entries(object(value))) {
       if (part == null || part === '' || (Array.isArray(part) && !part.length)) continue
       if (key === 'event' || key === 'script') warn('Scripts and events were dropped', name)
-      else if (key === 'description') warn('Descriptions were dropped', name)
-      else if (key === 'response') warn('Saved example responses were dropped', name)
+      else if (key === 'description' || key === 'response') continue
       else if (key === 'protocolProfileBehavior') warn('Protocol profile settings were dropped', name)
       else if (!['item', 'request', 'variable'].includes(key)) warnDropped(part, name)
     }
@@ -229,13 +292,14 @@ export function importPostmanCollection(fileText: string): {collection: Imported
       default: warn(`Unsupported ${type} authorization was dropped; No auth is used`, name)
     }
   }
+  /** Decode folders, request metadata and supported body formats in source order. */
   const readItems = (items: unknown[], inheritedAuth: unknown, parent: string): ImportedItem[] => items.map((value) => {
     const item = object(value)
     if (typeof item.name !== 'string' || !item.name.trim()) throw new Error('Every Postman item needs a name.')
     const name = `${parent} / ${item.name}`
     warnDropped(item, name)
     const env = readEnv(item.variable, name)
-    if (Array.isArray(item.item)) return {name: item.name, env, requests: readItems(item.item, item.auth ?? inheritedAuth, name)}
+    if (Array.isArray(item.item)) return {name: item.name, ...notes(item.description), env, requests: readItems(item.item, item.auth ?? inheritedAuth, name)}
     if ('item' in item || (typeof item.request !== 'string' && (!item.request || typeof item.request !== 'object' || Array.isArray(item.request)))) {
       throw new Error(`Postman item “${item.name}” needs a request or a folder item list.`)
     }
@@ -250,10 +314,19 @@ export function importPostmanCollection(fileText: string): {collection: Imported
         'api-key-value': '', 'api-key-location': 'header', 'custom-authorization': ''
       }
     }
+    Object.assign(editor, notes(request.description))
+    const itemNotes = notes(item.description)
+    if (itemNotes.description) editor.itemDescription = itemNotes.description
+    if (Array.isArray(item.response) && item.response.length) {
+      editor.examples = item.response.map(importExample)
+    }
     const body = object(request.body)
     if (body.mode === 'raw') {
       editor.body = text(body.raw)
       editor.bodyType = object(object(body.options).raw).language === 'json' ? 'json' : 'text'
+    } else if (body.mode === 'urlencoded' || body.mode === 'formdata') {
+      editor.bodyType = body.mode
+      editor.fields = formFields(body[body.mode], body.mode === 'formdata')
     } else if (body.mode) warn(`The ${text(body.mode)} body was dropped`, name)
     if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(editor.method)) {
       warn(`Unsupported method ${editor.method} was changed to GET`, name)
@@ -263,7 +336,7 @@ export function importPostmanCollection(fileText: string): {collection: Imported
     return {editor, env}
   })
   warnDropped(source, info.name)
-  const collection: ImportedCollection = {name: info.name, env: readEnv(source.variable, info.name), requests: readItems(source.item, source.auth, info.name)}
+  const collection: ImportedCollection = {name: info.name, ...notes(info.description), env: readEnv(source.variable, info.name), requests: readItems(source.item, source.auth, info.name)}
   collection.chosenEnv = hasImportedFork ? 'imported' : null
   if (typeof info._postman_id === 'string') collection.postmanId = info._postman_id
   return {collection, warnings: [...dropped].map(([kind, names]) => `${kind} for: ${[...names].join(', ')}.`)}

@@ -8,6 +8,16 @@ A collection holds named requests, and it can contain nested folders. Collection
 - Select **Collections** to browse your collections and reopen a request.
 - Select **Save** to update a saved request after you edit it. Sending a request does not save it.
 
+## Descriptions and examples
+
+- **Requests:** Open the **Docs** tab to edit the request description.
+- **Parameters, headers, and form fields:** Select **Description** below a row to describe it.
+- **Collections and folders:** In **Collections**, select **Description** on a collection or folder.
+- **Examples:** An example is a saved copy of a response. After you send a request, open the **Docs** tab, enter an example name, and select **Save response**.
+
+You can save only complete text responses as examples. The example keeps the status, headers, and body.
+Select **Save** to keep changes to request descriptions and examples in the collection.
+
 ## Environments
 
 An environment (env) supplies values for variables, so one request can work with several servers. Write a variable as `{{name}}` in a request.
@@ -38,13 +48,12 @@ If a value is empty, browsercurl checks the next level. If no level has a value,
 ## Import from Postman
 
 In **Collections**, select **Import** and choose a Postman Collection v2.0 or v2.1 JSON file.
-The import keeps supported authorization and disabled rows. It copies collection and folder authorization into the requests.
+The import keeps supported authorization, disabled rows, form bodies, descriptions, and saved examples. It copies collection and folder authorization into the requests.
+For file uploads, the import keeps only the file names. Select the files again before you send the request.
 
 Import warnings list these dropped parts:
 
 - Scripts
-- Descriptions
-- Saved examples
 - Protocol settings
 - Unsupported body or authorization types
 
@@ -55,9 +64,11 @@ If the import creates an `imported` fork, the collection uses it. Otherwise, the
 
 ## Export to Postman
 
-In **Collections**, select **Export** on a collection to create a Postman Collection v2.1 JSON file. The export includes supported authorization and disabled rows.
+In **Collections**, select **Export** on a collection to create a Postman Collection v2.1 JSON file. The export includes supported authorization, disabled rows, form bodies, descriptions, and saved examples.
 
 - **Credentials:** The file contains the credentials saved in the requests. browsercurl asks you to confirm this before the export.
+- **Examples:** Saved examples can contain sensitive data from responses. Check them before you share the file.
+- **Files:** The file contains the names of uploaded files, but not their contents.
 - **Environments:** The file contains only the base names at each level, with empty values. Forks and their values stay on this device.
 
 To export collections automatically in Chrome or Edge, see [Automatic disk sync](user-guide.md#automatic-disk-sync).

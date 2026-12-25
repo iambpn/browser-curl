@@ -1,4 +1,5 @@
 /** The sidebar's request editor and response viewer. */
+import {RequestDocs} from './RequestDocs'
 import {controlSavedRequest, sendThroughBackground} from '../requests/background-client'
 import type {CurlImport} from '../requests/curl-import'
 import {buildRequest} from '../requests/request'
@@ -83,6 +84,20 @@ function editorStateFromDraft(draft: RequestDraft): EditorState {
   }
 }
 
+/** Encode a multipart body for the JSON port. History receives only a readable field list. */
+async function prepareMultipart(form: FormData, payload: HttpRequestPayload): Promise<Uint8Array> {
+  const response = new Response(form)
+  const contentType = response.headers.get('content-type')!
+  payload.headers.push(['content-type', contentType])
+  const lines = []
+  for (const [key, value] of form) {
+    const display = typeof value === 'string' ? value : value.name
+    lines.push(`${key} = ${display}`)
+  }
+  payload.body = lines.join('\n')
+  return response.bytes()
+}
+
 /** Convert the built fetch() values into plain data for the background script. */
 function toPayload(request: {url: URL; init: RequestInit}): HttpRequestPayload {
   const headers: HeaderPair[] = []
@@ -150,6 +165,7 @@ class SidebarApp {
   private url = element<HTMLInputElement>('#request-url')
   private method = element<HTMLSelectElement>('#request-method')
   private send = element<HTMLButtonElement>('#send-request')
+  private docs = new RequestDocs(() => this.persistWorkspace())
   private body = element<HTMLTextAreaElement>('#request-body')
   private bodyType = element<HTMLSelectElement>('#body-type')
   private authType = element<HTMLSelectElement>('#auth-type')
@@ -227,6 +243,7 @@ class SidebarApp {
     }
     this.addRow('params')
     this.addRow('headers')
+    this.addRow('fields')
     this.form.addEventListener('submit', this.sendRequest)
     this.send.addEventListener('click', this.handleSendClick)
     this.url.addEventListener('input', this.readUrlParameters)
@@ -396,6 +413,7 @@ class SidebarApp {
     if (result.type === 'response') {
       const response = result.response
       this.response = response
+      this.docs.setResponse(response)
       this.responseBody = response.body
       this.prettyBody = undefined
       const headers: string[] = []
@@ -438,6 +456,7 @@ class SidebarApp {
     this.runningId = undefined
     this.setLoading(false)
     this.response = undefined
+    this.docs.setResponse()
     this.responseBody = ''
     this.prettyBody = undefined
     this.responseHeaders = ''
@@ -767,8 +786,16 @@ class SidebarApp {
     const row = fragment.querySelector<HTMLDivElement>('.entry-row')!
     const enabled = row.querySelector<HTMLInputElement>('[data-field="enabled"]')!
     const key = row.querySelector<HTMLInputElement>('[data-field="key"]')!
-    const value = row.querySelector<HTMLInputElement>('[data-field="value"]')!
-    const label = group === 'params' ? 'parameter' : 'header'
+    const input = row.querySelector<HTMLInputElement>('[data-field="value"]')!
+    const value = group === 'fields' ? this.fieldValue(input) : input
+    const labels: Record<string, string> = {params: 'parameter', headers: 'header', fields: 'field'}
+    const label = labels[group]
+    const notes = row.querySelector('details')!
+    const description = notes.querySelector('textarea')!
+    description.setAttribute('aria-label', `${label} description`)
+    description.value = entry?.description ?? ''
+    notes.open = Boolean(description.value)
+    if (group === 'fields') this.addUpload(row, entry?.fileNames)
     enabled.setAttribute('aria-label', `Include ${label}`)
     key.setAttribute('aria-label', `${label} key`)
     value.setAttribute('aria-label', `${label} value`)
@@ -781,6 +808,58 @@ class SidebarApp {
     if (focus) key.focus()
   }
 
+  /** Allow multiline form values without altering header and query inputs. */
+  private fieldValue(input: HTMLInputElement): HTMLTextAreaElement {
+    const field = document.createElement('textarea')
+    field.rows = 1
+    field.dataset.field = 'value'
+    field.placeholder = input.placeholder
+    field.spellcheck = false
+    input.replaceWith(field)
+    return field
+  }
+
+  /** Keep the file picker in the DOM only and display remembered names after reopening. */
+  private addUpload(row: HTMLElement, names?: string[]): void {
+    const template = element<HTMLTemplateElement>('#upload-template')
+    row.append(template.content.cloneNode(true))
+    const options = row.querySelector<HTMLElement>('.upload-options')!
+    const type = options.querySelector('select')!
+    const picker = options.querySelector('input')!
+    const note = options.querySelector('span')!
+    const value = row.querySelector<HTMLTextAreaElement>('[data-field="value"]')!
+    type.value = names ? 'file' : 'text'
+    picker.dataset.names = JSON.stringify(names ?? [])
+    /** Show the active input and mark missing local files. */
+    function refresh(): void {
+      const file = type.value === 'file'
+      value.hidden = file
+      picker.hidden = !file
+      const selected = picker.files?.length
+      const missing = file && !selected && names?.length
+      note.textContent = missing ? `Select again: ${names?.join(', ')}` : ''
+    }
+    type.addEventListener('change', refresh)
+    picker.addEventListener('change', refresh)
+    refresh()
+  }
+
+  /** Snapshot the chosen files in row order before the first asynchronous send step. */
+  private uploadFiles(): File[][] {
+    const inputs = document.querySelectorAll<HTMLInputElement>('#fields-rows input[type="file"]')
+    return Array.from(inputs, (input) => Array.from(input.files ?? []))
+  }
+
+  /** Read only names into the editor snapshot, never file bytes or paths. */
+  private readField(row: Element, entry: RequestEntry): void {
+    const type = row.querySelector('select')
+    if (type?.value !== 'file') return
+    const picker = row.querySelector<HTMLInputElement>('input[type="file"]')!
+    const files = Array.from(picker.files ?? [])
+    entry.fileNames = files.length ? files.map((file) => file.name) : JSON.parse(picker.dataset.names!)
+    if (this.bodyType.value === 'formdata') entry.value = ''
+  }
+
   /** Read rows in display order, including disabled and duplicate keys. */
   private readRows(group: string): RequestEntry[] {
     const rows = document.querySelectorAll(`#${group}-rows .entry-row`)
@@ -788,27 +867,35 @@ class SidebarApp {
     for (const row of rows) {
       const enabled = row.querySelector<HTMLInputElement>('[data-field="enabled"]')!
       const key = row.querySelector<HTMLInputElement>('[data-field="key"]')!
-      const value = row.querySelector<HTMLInputElement>('[data-field="value"]')!
-      entries.push({enabled: enabled.checked, key: key.value, value: value.value})
+      const value = row.querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-field="value"]')!
+      const entry: RequestEntry = {enabled: enabled.checked, key: key.value, value: value.value}
+      const description = row.querySelector<HTMLTextAreaElement>('.row-notes textarea')!.value
+      if (description) entry.description = description
+      if (group === 'fields') this.readField(row, entry)
+      entries.push(entry)
     }
     return entries
   }
 
-  /** Read URL parameters while retaining disabled rows and unfinished entries. */
+  /** Retain disabled rows and match query descriptions to each occurrence of a key. */
   private readUrlParameters = (): void => {
     if (isCurlCommand(this.url.value)) return
     const {search} = editorUrlParts(this.url.value.trim())
     if (search === this.lastUrlSearch) return
     this.lastUrlSearch = search
     const retained: RequestEntry[] = []
+    const active: RequestEntry[] = []
     for (const entry of this.readRows('params')) {
       if (!entry.enabled || !entry.key.trim()) retained.push(entry)
+      else active.push(entry)
     }
     element('#params-rows').replaceChildren()
     // A reference's name can itself contain query delimiters; decode it as one key or value.
     const params = new URLSearchParams(search.replace(/\{\{[^{}]*\}\}/g, encodeURIComponent))
     for (const [key, value] of params) {
-      this.addRow('params', {enabled: true, key, value})
+      const index = active.findIndex((entry) => entry.key === key)
+      const previous = index < 0 ? undefined : active.splice(index, 1)[0]
+      this.addRow('params', {enabled: true, key, value, description: previous?.description})
     }
     for (const entry of retained) this.addRow('params', entry)
     const rows = element('#params-rows')
@@ -897,6 +984,8 @@ class SidebarApp {
     const authValues: Record<string, string> = {}
     for (const [id, field] of this.authFields) authValues[id] = field.value
     return {
+      ...this.docs.read(),
+      ...this.formState(),
       name: this.nameInput.hidden ? this.requestName : this.nameInput.value.trim(),
       method: this.method.value,
       url: this.url.value,
@@ -907,6 +996,20 @@ class SidebarApp {
       authType: this.authType.value,
       authValues
     }
+  }
+
+  /** Retain inactive form drafts across restarts without saving a placeholder row. */
+  private formState(): Partial<EditorState> {
+    const fields = this.readRows('fields')
+    const first = fields[0]
+    const empty = first?.enabled && !first.key && !first.value && !first.fileNames && !first.description
+    if (fields.length === 1 && empty) return this.isForm() ? {fields: []} : {}
+    return {fields}
+  }
+
+  /** Identify body formats that use editable rows. */
+  private isForm(): boolean {
+    return this.bodyType.value === 'urlencoded' || this.bodyType.value === 'formdata'
   }
 
   /** Replace every editor value and update the dependent labels, counts, and fields. */
@@ -926,6 +1029,8 @@ class SidebarApp {
     this.lastUrlSearch = editorUrlParts(state.url).search
     this.replaceRows('params', state.params)
     this.replaceRows('headers', state.headers)
+    this.docs.load(state)
+    this.replaceRows('fields', state.fields ?? [])
     this.body.value = state.body
     this.bodyType.value = state.bodyType
     this.authType.value = state.authType
@@ -997,7 +1102,7 @@ class SidebarApp {
     if (!remove) return
     const row = remove.closest('.entry-row')!
     const isParam = Boolean(row.closest('#params-rows'))
-    const group = isParam ? 'params' : 'headers'
+    const group = row.parentElement!.id.replace('-rows', '')
     row.remove()
     const rows = element(`#${group}-rows`)
     if (!rows.children.length) this.addRow(group)
@@ -1059,6 +1164,18 @@ class SidebarApp {
 
   /** Update body format hints without changing or deleting the user's draft. */
   private updateBodyFormat = (): void => {
+    const fields = element<HTMLFieldSetElement>('#form-fields')
+    fields.hidden = !this.isForm()
+    fields.disabled = this.body.disabled
+    this.body.hidden = this.isForm()
+    const multipart = this.bodyType.value === 'formdata'
+    fields.classList.toggle('multipart', multipart)
+    if (this.isForm()) {
+      element('#body-content-type').textContent = multipart
+        ? 'BrowserCurl sets the multipart boundary. Select files again after reopening.'
+        : 'Default Content-Type: application/x-www-form-urlencoded'
+      return
+    }
     const isJson = this.bodyType.value === 'json'
     const contentType = isJson ? 'application/json' : 'text/plain'
     const format = isJson ? 'JSON' : 'Text'
@@ -1259,6 +1376,7 @@ class SidebarApp {
     this.send.textContent = 'Preparing…'
     try {
       const editor = this.readEditorState()
+      const uploads = this.uploadFiles()
       const link = this.collectionRequest ?? this.historySource
       const source = this.envSource()
       let resolved = editor
@@ -1286,11 +1404,14 @@ class SidebarApp {
       }
       if (this.disposed) return
       const draft: RequestDraft = {
-        ...resolved,
+        ...resolved, uploads,
         authorization: this.readAuthorization(resolved)
       }
       const request = buildRequest(draft)
       const payload = toPayload(request)
+      const body = request.init.body
+      const multipart = body instanceof FormData ? await prepareMultipart(body, payload) : undefined
+      if (this.disposed) return
       id = crypto.randomUUID()
       this.sentRequestIds.add(id)
       this.resetResponse()
@@ -1305,7 +1426,7 @@ class SidebarApp {
       const sentEditor: SentEditorState = {...editor}
       if (existingLink) sentEditor.collectionRequest = existingLink
       if (existingDestination) sentEditor.collectionDestination = existingDestination
-      const result = await sendThroughBackground(payload, sentEditor, id)
+      const result = await sendThroughBackground(payload, sentEditor, id, multipart)
       if (this.disposed || this.responseId !== id) return
       this.showResult(result, payload)
     } catch (error) {
