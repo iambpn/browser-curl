@@ -251,7 +251,7 @@ function headerFits() {
 /** Check the header at the widths where its layout changes and between them. */
 async function headerWidths({extension}) {
   const panel = await extension.openPanel()
-  for (const width of [320, 360, 400, 402, 415, 416, 420, 460, 500, 510, 511, 600]) {
+  for (const width of [280, 320, 330, 331, 360, 400, 415, 440, 441, 460, 500, 540, 541, 600]) {
     await panel.setViewportSize({width, height: 900})
     expect(await panel.evaluate(headerFits), `${width} px`).toBe(true)
   }

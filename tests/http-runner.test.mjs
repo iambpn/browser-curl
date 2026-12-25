@@ -1,14 +1,18 @@
 /** Unit tests for request persistence, size limits, cancellation, disconnection, and deletion with simulated fetch and storage. */
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
+import {createCookieJars} from '../src/cookies/cookie-service.ts'
 import {createHttpRequestHandlers, isTextContentType} from '../src/requests/http-runner.ts'
 import {HTTP_REQUEST_PORT, REQUEST_TIMEOUT_MS} from '../src/requests/http-messages.ts'
 import {HISTORY_KEY_PREFIX} from '../src/history/request-store.ts'
 import {SETTINGS_KEY} from '../src/settings/settings.ts'
 import {extensionEvent, savedFixture, storageFixture} from './helpers/extension-storage.mjs'
 
-/** Run fetch without browser header rules. Header classification has its own unit tests. */
-function withoutHeaderRules(_url, _headers, send) { return send([]) }
+/** Run fetch without browser header rules, and report an empty response. Header rules and cookies have their own unit tests. */
+function withoutHeaderRules(_url, _headers, send, _recordSentHeaders, {recordResponse}) {
+  recordResponse({status: 200, statusText: '', headers: [], isInternal: false})
+  return send([])
+}
 
 /** Create a trusted extension port and capture the result sent by the background. */
 function requestPort() {
@@ -31,11 +35,11 @@ function startRequest(context, fetch, settings) {
   if (settings) storage.values.set(SETTINGS_KEY, settings)
   globalThis.chrome = storage.chrome
   context.mock.method(globalThis, 'fetch', fetch)
-  const handlers = createHttpRequestHandlers(withoutHeaderRules)
+  const handlers = createHttpRequestHandlers(withoutHeaderRules, createCookieJars())
   const {port, result} = requestPort()
   handlers.handleHttpPort(port)
   const saved = savedFixture()
-  const message = {type: 'send', id: saved.id, editor: saved.editor, request: saved.request}
+  const message = {type: 'send', id: saved.id, editor: saved.editor, request: saved.request, isPrivate: false}
   port.onMessage.emit(message)
   return {storage, handlers, port, result, key: HISTORY_KEY_PREFIX + saved.id}
 }
@@ -178,7 +182,7 @@ test('enforces the timeout and cleans up worker keepalive calls', detachedTimeou
 function untrustedSender() {
   const storage = storageFixture()
   globalThis.chrome = storage.chrome
-  const handlers = createHttpRequestHandlers(withoutHeaderRules)
+  const handlers = createHttpRequestHandlers(withoutHeaderRules, createCookieJars())
   const {port} = requestPort()
   port.sender.url = 'https://example.test'
   handlers.handleHttpPort(port)
@@ -280,7 +284,7 @@ for (const [name, data] of [['incomplete', 'YQ=='], ['malformed', '!!']]) {
     const storage = storageFixture()
     globalThis.chrome = storage.chrome
     const network = context.mock.method(globalThis, 'fetch', () => new Response())
-    const handlers = createHttpRequestHandlers(withoutHeaderRules)
+    const handlers = createHttpRequestHandlers(withoutHeaderRules, createCookieJars())
     const {port, result} = requestPort()
     handlers.handleHttpPort(port)
     port.onMessage.emit({type: 'upload', data})

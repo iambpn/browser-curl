@@ -1,10 +1,11 @@
 /** Real extension installation, isolated disk profiles, and a local HTTP server for each test. */
-import {test as base, chromium} from '@playwright/test'
+import {test as base, chromium, expect} from '@playwright/test'
 import {mkdtemp, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {TestHttpServer} from './http-server.mjs'
+import {SidePanel} from './side-panel.mjs'
 
 /** The folder that receives one `.webm` video for each browser page when `FACTORY_EVIDENCE=1` is set. */
 const EVIDENCE_VIDEO_DIR = fileURLToPath(new URL('../.factory-evidence/videos', import.meta.url))
@@ -66,6 +67,51 @@ class ExtensionSession {
     return page
   }
 
+  /** Allow the extension in private windows through the browser's own settings page. The change needs a restart. */
+  async allowPrivateWindows() {
+    const page = await this.context.newPage()
+    await page.goto(`chrome://extensions/?id=${this.extensionId}`)
+    await page.evaluate(allowPrivateAccess, this.extensionId)
+    await this.restart()
+  }
+
+  /** Open a new private window and return its ID. */
+  async openPrivateWindow() {
+    const page = await this.openPanel()
+    const windowId = await page.evaluate(createPrivateWindow)
+    await page.close()
+    return windowId
+  }
+
+  /** Open the real side panel of a window. Extension pages cannot open as tabs in a private window. */
+  async openSidePanel(windowId) {
+    const page = await this.openPanel()
+    const session = await this.context.browser().newBrowserCDPSession()
+    /** Return the IDs of the open sidebar documents, including the ones in tabs. */
+    const sidebarIds = async () => {
+      const {targetInfos} = await session.send('Target.getTargets')
+      return targetInfos.filter(({url}) => url === page.url()).map(({targetId}) => targetId)
+    }
+    const before = await sidebarIds()
+    await page.evaluate(openWindowPanel, windowId)
+    let openedId
+    await expect.poll(async () => {
+      openedId = (await sidebarIds()).find((id) => !before.includes(id))
+      return openedId
+    }).toBeTruthy()
+    const panel = new SidePanel(session, openedId)
+    await panel.connect()
+    await page.close()
+    return panel
+  }
+
+  /** Close a window through the browser. */
+  async closeWindow(windowId) {
+    const page = await this.openPanel()
+    await page.evaluate(removeWindow, windowId)
+    await page.close()
+  }
+
   /** End the browser process and relaunch the same profile to verify on-disk persistence. */
   async restart() {
     await this.context.close()
@@ -90,6 +136,29 @@ function panelRestored() {
 function optionsLoaded() {
   const form = document.querySelector('#settings-form')
   return form && !form.inert
+}
+
+/** Browser callback: turn on the "Allow in Incognito" switch of one extension. */
+function allowPrivateAccess(extensionId) {
+  return new Promise((resolve) => {
+    chrome.developerPrivate.updateExtensionConfiguration({extensionId, incognitoAccess: true}, resolve)
+  })
+}
+
+/** Browser callback: open a private window and return its ID. */
+async function createPrivateWindow() {
+  const {id} = await chrome.windows.create({incognito: true, url: 'about:blank'})
+  return id
+}
+
+/** Browser callback: open the side panel. Playwright runs it as a user action, which the browser requires. */
+function openWindowPanel(windowId) {
+  return chrome.sidePanel.open({windowId})
+}
+
+/** Browser callback: close one window. */
+function removeWindow(windowId) {
+  return chrome.windows.remove(windowId)
 }
 
 /** Create a unique profile and always close its browser before removing its files. */

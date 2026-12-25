@@ -2,6 +2,7 @@
 import {readFile} from 'node:fs/promises'
 import {test, expect} from './fixtures.mjs'
 import {click, fill, send, storedCollections, storedWorkspace} from './panel-helpers.mjs'
+import {receiveSecretCookie, saveWithExample, secretCookie} from './secret-cookie.mjs'
 
 /** Return a real persistent directory instead of opening the native operating system picker. */
 async function installDirectoryPicker(panel) {
@@ -499,3 +500,15 @@ async function unsupportedFolderAccess({extension}) {
   await expect(panel.locator('#collection-export-warning')).toBeVisible()
 }
 test('explains unsupported folder access in Settings without breaking manual export', unsupportedFolderAccess)
+
+/** Write a collection with a saved response to the disk. The file must not contain the received cookie. */
+async function syncWithoutCookies({extension, api}) {
+  const panel = await extension.openPanel()
+  await receiveSecretCookie(panel, api)
+  await saveWithExample(panel)
+  await enableSync(await openSync(panel))
+  const [file] = Object.values(await diskFiles(panel))
+  expect(file).toContain('x-shown')
+  expect(file).not.toContain(secretCookie)
+}
+test('writes no received cookies to the synced files', syncWithoutCookies)

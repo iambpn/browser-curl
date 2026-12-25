@@ -30,6 +30,23 @@ export interface WithheldHeaders {
   origin: string
 }
 
+/** The Set-Cookie values of one redirect that led to a response. */
+export interface RedirectCookies {
+  /** The position of the redirect in the chain. The first redirect is 1. */
+  step: number
+  status: number
+  /** The address that answered with the redirect. */
+  url: string
+  values: string[]
+}
+
+/**
+ * Why the cookies of a response can be incomplete.
+ * Use not-reported when the browser did not report a response in time, so its cookies are unknown.
+ * Use not-saved when the browser refused to store the cookies.
+ */
+export type CookieProblem = 'not-reported' | 'not-saved'
+
 /**
  * A response that the background script read. A text body is decoded as UTF-8.
  * size is the number of body bytes that the background read. For a cut-off body, size is the maximum response size.
@@ -38,6 +55,7 @@ export interface HttpResponsePayload {
   status: number
   statusText: string
   url: string
+  /** The response headers, including one pair for each Set-Cookie value of this response. */
   headers: HeaderPair[]
   body: string
   size: number
@@ -51,6 +69,12 @@ export interface HttpResponsePayload {
   isBodyOmitted?: boolean
   /** The address of a redirect that the request did not follow. The browser does not provide the redirect's body. */
   redirectTarget?: string
+  /** True for a redirect status without a Location header. The browser does not provide the body of this response. */
+  isRedirectWithoutTarget?: boolean
+  /** One entry for each followed redirect that set cookies. */
+  redirectCookies?: RedirectCookies[]
+  /** Set only when the cookies of the response or of a redirect can be incomplete. */
+  cookieProblem?: CookieProblem
   /** One entry for each redirect that left out credential headers. Missing when every redirect sent them all. */
   withheldHeaders?: WithheldHeaders[]
 }
@@ -68,6 +92,8 @@ export interface HttpSendMessage {
   id: string
   editor: SentEditorState
   request: HttpRequestPayload
+  /** True for a private window. The background then uses the private cookies and saves no history. */
+  isPrivate: boolean
 }
 
 /**

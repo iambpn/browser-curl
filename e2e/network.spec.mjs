@@ -309,7 +309,7 @@ async function redirectedHeaders({extension, api}) {
       const received = server.requests.at(-1)
       expect([received.url, received.headers.host]).toEqual(['/echo', new URL(address).host])
       expect(received.headers.cookie, address).toBe(cookie)
-      const note = `Cookie was not sent to ${new URL(address).origin}, because the redirect changed the host, port, or protocol.`
+      const note = `Typed Cookie was not sent to ${new URL(address).origin}, because the redirect changed the host, port, or protocol.`
       await expectText(panel, '#response-note', cookie ? '' : note)
       expect(received.headers.origin, address).toBeUndefined()
     }

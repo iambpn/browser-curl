@@ -1,6 +1,7 @@
 /** Open the sidebar and send HTTP requests for it. */
 import {createHttpRequestHandlers} from './requests/http-runner'
 import {createChromiumHeaderRuleRunner, createFirefoxHeaderRuleRunner} from './requests/header-rules'
+import {createCookieJars, createCookieMessageHandler, watchPrivateWindows} from './cookies/cookie-service'
 import {recoverInterruptedRequests} from './history/request-store'
 import {DiskSyncWorker} from './collections/disk-sync-worker'
 
@@ -25,9 +26,12 @@ if (!isFirefoxLike) {
 }
 
 const runWithHeaderRules = isFirefoxLike ? createFirefoxHeaderRuleRunner() : createChromiumHeaderRuleRunner()
-const requestHandlers = createHttpRequestHandlers(runWithHeaderRules)
+const cookieJars = createCookieJars()
+const requestHandlers = createHttpRequestHandlers(runWithHeaderRules, cookieJars)
 chrome.runtime.onConnect.addListener(requestHandlers.handleHttpPort)
 chrome.runtime.onMessage.addListener(requestHandlers.handleControlMessage)
+chrome.runtime.onMessage.addListener(createCookieMessageHandler(cookieJars))
+watchPrivateWindows(cookieJars.private, requestHandlers.cancelPrivateRequests)
 
 /** Report storage failure at startup without blocking the panel's request listeners. */
 function reportRecoveryFailure(error: unknown): void {

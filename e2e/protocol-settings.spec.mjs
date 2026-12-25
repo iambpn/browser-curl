@@ -75,14 +75,15 @@ async function keptSettings({extension, api}) {
     }]
   })
   const warnings = panel.locator('#collection-import-warnings li')
-  await expect(warnings).toHaveCount(9)
+  await expect(warnings).toHaveCount(8)
   await expect(warnings.first()).toHaveText('The protocol setting tlsCipherSelection is kept for export but not applied for: Kept API.')
   await expect(panel.locator('#collection-import-warnings')).not.toContainText('followRedirects')
   await expect(panel.locator('#collection-import-warnings')).not.toContainText('maxRedirects')
+  await expect(panel.locator('#collection-import-warnings')).not.toContainText('disableCookies')
   await click(panel, '[data-open-collection-request]')
   await click(panel, '#protocol-tab')
   const unapplied = panel.locator('#unapplied-settings-list li')
-  await expect(unapplied).toHaveCount(9)
+  await expect(unapplied).toHaveCount(8)
   await expect(unapplied.filter({hasText: 'strictSSL: false'})).toContainText('not applied')
   await expect(unapplied.filter({hasText: 'insecureHTTPParser'})).toContainText('Set by “Folder”.')
   await expect(unapplied.filter({hasText: 'tlsCipherSelection'})).toContainText('Set by “Kept API”.')
@@ -270,7 +271,7 @@ async function redirectWithoutSettings({extension, api}) {
     headers['x-key'], headers.cookie, headers['user-agent'], headers['x-custom']
   ])
   expect(received).toEqual([['key-secret', 'session=secret', 'typed/1', 'kept'], [undefined, undefined, 'typed/1', 'kept']])
-  const note = `Cookie and X-Key were not sent to ${target}, because the redirect changed the host, port, or protocol.`
+  const note = `Typed Cookie and X-Key were not sent to ${target}, because the redirect changed the host, port, or protocol.`
   await expectText(panel, '#response-note', note)
   await fill(panel, '#request-url', redirectUrl(api, '/echo'))
   await send(panel)

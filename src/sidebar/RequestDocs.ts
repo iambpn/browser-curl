@@ -57,11 +57,12 @@ export class RequestDocs {
   /** Only offer complete text responses for capture. */
   setResponse(response?: HttpResponsePayload): void {
     this.response = response
-    const isBodyMissing = response?.isBodyOmitted || response?.redirectTarget !== undefined
-    this.save.disabled = !response || response.isBinary || response.isTruncated || isBodyMissing
+    const isRedirect = response?.redirectTarget !== undefined || response?.isRedirectWithoutTarget
+    const isBodyMissing = response?.isBodyOmitted || isRedirect
+    this.save.disabled = !response || response.isBinary || response.isTruncated || Boolean(isBodyMissing)
   }
 
-  /** Add the displayed response under the name supplied by the user. */
+  /** Add the displayed response under the name supplied by the user. Collections never hold received cookies. */
   private add = (): void => {
     const response = this.response
     if (!response || this.save.disabled) return
@@ -71,7 +72,8 @@ export class RequestDocs {
       this.name.placeholder = 'Enter a name first'
       return
     }
-    const header = response.headers.map(([key, value]) => ({key, value}))
+    const headers = response.headers.filter(([key]) => key !== 'set-cookie')
+    const header = headers.map(([key, value]) => ({key, value}))
     this.examples.push({name, header, code: response.status, status: response.statusText, body: response.body})
     this.name.value = ''
     this.render()

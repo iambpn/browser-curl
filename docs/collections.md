@@ -15,7 +15,7 @@ A collection holds named requests, and it can contain nested folders. Collection
 - **Collections and folders:** In **Collections**, select **Description** on a collection or folder.
 - **Examples:** An example is a saved copy of a response. After you send a request, open the **Docs** tab, enter an example name, and select **Save response**.
 
-You can save only complete text responses as examples. The example keeps the status, headers, and body.
+You can save only complete text responses as examples. The example keeps the status, the headers without Set-Cookie, and the body.
 Select **Save** to keep changes to request descriptions and examples in the collection.
 
 ## Environments

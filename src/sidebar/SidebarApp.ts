@@ -1,6 +1,7 @@
 /** The sidebar's request editor and response viewer. */
 import {RequestDocs} from './RequestDocs'
 import {ProtocolSettingsPanel} from './ProtocolSettingsPanel'
+import {CookiesPanel} from './CookiesPanel'
 import {controlSavedRequest, sendThroughBackground} from '../requests/background-client'
 import type {CurlImport} from '../requests/curl-import'
 import {buildRequest, isContentTypeOff} from '../requests/request'
@@ -8,14 +9,21 @@ import {readProtocolOptions, resolveProtocolSettings} from '../requests/protocol
 import type {ProtocolLevel} from '../requests/protocol-settings'
 import {formatRequestLog} from '../requests/request-log'
 import {editorUrlParts, encodeEditorParameter, literalEditorParameter, readEditorQuery} from '../requests/editor-url'
+import {formatRedirectCookies} from '../responses/cookie-headers'
 import {formatResponse, formatSize} from '../responses/format-response'
 import type {RequestAuthorization, RequestDraft, RequestEntry} from '../requests/request-types'
 import {loadResponseHeight, saveResponseHeight} from '../responses/response-height'
 import type {HeaderPair, HttpRequestPayload, HttpResponsePayload, WithheldHeaders} from '../requests/http-messages'
 import type {HttpResultMessage} from '../requests/http-messages'
 import {
-  HISTORY_INDEX_KEY, HISTORY_KEY_PREFIX, listHistorySummaries, loadSavedRequest, loadWorkspace, saveWorkspace
+  HISTORY_INDEX_KEY, HISTORY_KEY_PREFIX, createSavedRequest, deleteSavedRequest, finishSavedRequest,
+  listHistorySummaries, loadSavedRequest, loadWorkspace, saveWorkspace
 } from '../history/request-store'
+import {DEFAULT_SETTINGS, loadSettings, megabytesToBytes} from '../settings/settings'
+import {createMemoryArea} from '../shared/memory-area'
+import type {StorageChanges} from '../shared/memory-area'
+import {isPrivateWindow} from '../shared/private-windows'
+import {localArea} from '../shared/storage'
 import {CollectionsPanel} from './CollectionsPanel'
 import {EnvAutocomplete} from './EnvAutocomplete'
 import {requestEnvSuggestions} from '../env/suggestions'
@@ -23,7 +31,7 @@ import type {EnvSuggestion} from '../env/suggestions'
 import {COLLECTION_KEY_PREFIX, chooseCollectionEnv, findCollectionLevel, findCollectionRequest, inheritedProtocolLevels, loadCollection} from '../collections/collection-store'
 import {requestDiskSync} from '../collections/disk-sync'
 import {collectionEnvs, destinationEnvChain, pickerOptions, requestEnvChain, resolveEditor} from '../env/env'
-import {resolveRequestName} from '../history/request-state'
+import {historyResult, newSavedRequest, resolveRequestName} from '../history/request-state'
 import type {CollectionDestination, CollectionRequestLink, EditorState, HistorySummary, PanelSnapshot, SavedRequest, SentEditorState} from '../history/request-state'
 
 /** Milliseconds to wait after the last keystroke before the panel saves the draft. */
@@ -131,7 +139,7 @@ function displayHeaderName(name: string): string {
 
 /** Explain which credential headers a redirect did not send, and to which address. */
 function withheldHeadersNote({names, origin}: WithheldHeaders): string {
-  const displayNames = names.map(displayHeaderName)
+  const displayNames = names.map((name) => name === 'cookie' ? 'Typed Cookie' : displayHeaderName(name))
   const list = new Intl.ListFormat('en').format(displayNames)
   const verb = names.length === 1 ? 'was' : 'were'
   return `${list} ${verb} not sent to ${origin}, because the redirect changed the host, port, or protocol.`
@@ -167,7 +175,8 @@ function bodyPlaceholder(response: HttpResponsePayload): string | undefined {
     const mediaType = responseMediaType(response)
     return `(binary body not shown: ${size} of ${mediaType})`
   }
-  if (response.redirectTarget !== undefined) return '(body not available: the browser does not provide the body of a redirect)'
+  const isRedirect = response.redirectTarget !== undefined || response.isRedirectWithoutTarget
+  if (isRedirect) return '(body not available: the browser does not provide the body of a redirect)'
   if (response.isBodyOmitted) {
     return `(body not saved in history: ${size} is larger than the history size limit in Settings)`
   }
@@ -208,6 +217,10 @@ class SidebarApp {
   private workspaceStatusLabel = element('#workspace-status-label')
   private emptyTitle = element('#empty-title')
   private emptyDescription = element('#empty-description')
+  /** True when this panel belongs to a private window. restoreWorkspace sets it before the editor is enabled. */
+  private isPrivate = false
+  /** The storage of the draft and the history. A private window keeps them in the memory of this panel. */
+  private storage = localArea
   private responseHeadersPanel = element<HTMLPreElement>('#response-headers-panel')
   /** The Request tab's text panel, which shows the sent request for the displayed response or failure. */
   private responseRequestPanel = element<HTMLPreElement>('#response-request-panel')
@@ -315,6 +328,7 @@ class SidebarApp {
       () => this.collectionRequest, this.linkCollectionRequest, () => this.editorRevision,
       this.readCollectionDestination, this.startNewRequest
     )
+    new CookiesPanel(() => this.isPrivate)
     element<HTMLSelectElement>('#env-picker').addEventListener('change', this.chooseEnv)
     void this.restoreWorkspace()
     void requestDiskSync().catch(this.reportDiskSyncFailure)
@@ -324,7 +338,8 @@ class SidebarApp {
   private async restoreWorkspace(): Promise<void> {
     this.root.inert = true
     try {
-      const workspace = await loadWorkspace()
+      await this.selectStorage()
+      const workspace = await loadWorkspace(this.storage)
       this.canPersistWorkspace = true
       if (workspace) {
         this.draftBeforeHistory = workspace.preview ? workspace.draft : undefined
@@ -350,6 +365,21 @@ class SidebarApp {
     }
   }
 
+  /**
+   * Keep the draft and the history of a private window in the memory of this panel, so they are gone when it closes.
+   * A window of unknown type counts as private, so that private data never reaches the disk.
+   */
+  private async selectStorage(): Promise<void> {
+    try {
+      if (!await isPrivateWindow()) return
+    } catch {
+      this.showStorageError('Could not check for a private window. Your draft and history are deleted when this panel closes.')
+    }
+    this.isPrivate = true
+    this.storage = createMemoryArea(this.handleHistoryChange)
+    element('#history-description').textContent = 'Sent requests from this private window. They are deleted when you close this panel.'
+  }
+
   /** Read the current editor and the response reference without copying response bodies into the draft. */
   private readPanelSnapshot(): PanelSnapshot {
     return {
@@ -367,7 +397,7 @@ class SidebarApp {
     const workspace = this.draftBeforeHistory
       ? {draft: this.draftBeforeHistory, preview: current}
       : {draft: current}
-    void saveWorkspace(workspace).catch(this.reportDraftFailure)
+    void saveWorkspace(workspace, this.storage).catch(this.reportDraftFailure)
   }
 
   /** Save the editor now after a committed change, such as a selected option or a field that lost focus. */
@@ -409,7 +439,7 @@ class SidebarApp {
     this.resetResponse()
     if (!id) return
     const revision = this.responseRevision
-    const saved = await loadSavedRequest(id)
+    const saved = await loadSavedRequest(id, this.storage)
     if (this.responseId !== id || this.responseRevision !== revision) return
     if (!saved) {
       this.responseId = undefined
@@ -444,6 +474,8 @@ class SidebarApp {
       this.prettyBody = undefined
       const headers: string[] = []
       for (const [key, value] of response.headers) headers.push(`${key}: ${value}`)
+      const redirectCookies = formatRedirectCookies(response.redirectCookies)
+      if (redirectCookies) headers.push('', redirectCookies)
       this.responseHeaders = headers.join('\n')
       this.renderResponseStats(response)
       this.showResponseNotes(response)
@@ -527,7 +559,7 @@ class SidebarApp {
   private async renderHistory(): Promise<void> {
     const refresh = ++this.historyRefresh
     try {
-      const summaries = await listHistorySummaries()
+      const summaries = await listHistorySummaries(this.storage)
       if (refresh !== this.historyRefresh || this.disposed) return
       this.renderHistoryItems(summaries)
     } catch {
@@ -583,7 +615,9 @@ class SidebarApp {
     if (remove) {
       remove.disabled = true
       try {
-        await controlSavedRequest({type: 'delete-saved-request', id: remove.dataset.deleteHistory!})
+        const id = remove.dataset.deleteHistory!
+        if (this.isPrivate) await deleteSavedRequest(id, this.storage)
+        else await controlSavedRequest({type: 'delete-saved-request', id})
       } catch {
         remove.disabled = false
         this.showHistoryError('Could not delete this saved request. Try again.')
@@ -593,7 +627,7 @@ class SidebarApp {
     const open = target.closest<HTMLButtonElement>('[data-open-history]')
     if (!open) return
     try {
-      const saved = await loadSavedRequest(open.dataset.openHistory!)
+      const saved = await loadSavedRequest(open.dataset.openHistory!, this.storage)
       if (!saved) return
       if (!this.draftBeforeHistory) this.draftBeforeHistory = this.readPanelSnapshot()
       this.collectionRequest = undefined
@@ -788,7 +822,10 @@ class SidebarApp {
     this.url.focus()
   }
 
-  /** Refresh collection context, suggestions, history, and responses when saved data changes. */
+  /**
+   * Refresh collection context, suggestions, history, and responses when saved data changes.
+   * A private window has its own history, so it ignores the history of normal windows.
+   */
   private handleStorageChange = (changes: Record<string, chrome.storage.StorageChange>, area: string): void => {
     if (area !== 'local' || this.disposed) return
     const envLink = this.envSource()
@@ -800,6 +837,12 @@ class SidebarApp {
     if (collectionId && changes[COLLECTION_KEY_PREFIX + collectionId]) {
       void this.updateCollectionHeading()
     }
+    if (!this.isPrivate) this.handleHistoryChange(changes)
+  }
+
+  /** Refresh the history list and the displayed response after a change of saved requests. */
+  private handleHistoryChange = (changes: StorageChanges): void => {
+    if (this.disposed) return
     const indexChange = changes[HISTORY_INDEX_KEY]
     if (indexChange && this.historyDialog.open) {
       const summaries = (indexChange.newValue ?? []) as HistorySummary[]
@@ -1411,6 +1454,31 @@ class SidebarApp {
     }
   }
 
+  /**
+   * Send a request, and let the background save it in history.
+   * The background saves nothing for a private window, so this panel saves the request and its result in its own memory.
+   */
+  private async sendAndSave(
+    request: HttpRequestPayload,
+    editor: SentEditorState,
+    id: string,
+    multipart?: Uint8Array
+  ): Promise<HttpResultMessage> {
+    if (!this.isPrivate) return sendThroughBackground(request, editor, id, false, multipart)
+    await createSavedRequest(newSavedRequest(id, editor, request), this.storage)
+    try {
+      const result = await sendThroughBackground(request, editor, id, true, multipart)
+      const {historyBodyLimitMb} = await loadSettings().catch(() => DEFAULT_SETTINGS)
+      const savedResult = historyResult(result, megabytesToBytes(historyBodyLimitMb))
+      await finishSavedRequest(id, savedResult, this.storage)
+      return result
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not send the request.'
+      await finishSavedRequest(id, {type: 'error', message}, this.storage)
+      throw error
+    }
+  }
+
   /** Send current draft values and request a backup of saved collection data without saving editor changes. */
   private sendRequest = async (event: SubmitEvent): Promise<void> => {
     event.preventDefault()
@@ -1486,7 +1554,7 @@ class SidebarApp {
       const sentEditor: SentEditorState = {...editor}
       if (existingLink) sentEditor.collectionRequest = existingLink
       if (existingDestination) sentEditor.collectionDestination = existingDestination
-      const result = await sendThroughBackground(payload, sentEditor, id, multipart)
+      const result = await this.sendAndSave(payload, sentEditor, id, multipart)
       if (this.disposed || this.responseId !== id) return
       this.showResult(result, payload)
     } catch (error) {
@@ -1538,11 +1606,20 @@ class SidebarApp {
     urlElement.title = response.url
   }
 
-  /** Tell the user about a redirect that was not followed, headers that were not sent, and an incomplete body. */
+  /** Tell the user about a redirect that was not followed, headers that were not sent, and incomplete cookies or bodies. */
   private showResponseNotes(response: HttpResponsePayload): void {
     const notes: string[] = []
     if (response.redirectTarget !== undefined) {
       notes.push(`Follow redirects is off in the Settings tab. The server redirects to ${response.redirectTarget}.`)
+    }
+    if (response.isRedirectWithoutTarget) {
+      notes.push('The server sent a redirect status without a Location header, so there is no address to follow.')
+    }
+    if (response.cookieProblem === 'not-reported') {
+      notes.push('The browser did not report all response headers in time, so cookies can be missing. Send the request again.')
+    }
+    if (response.cookieProblem === 'not-saved') {
+      notes.push('Could not save the cookies of this response. Send the request again.')
     }
     for (const withheld of response.withheldHeaders ?? []) notes.push(withheldHeadersNote(withheld))
     if (response.skippedHeaders.length) {
