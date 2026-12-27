@@ -21,6 +21,7 @@ export interface CollectionRequest {
 
 /** A folder's children keep insertion order, including folders nested to any depth. */
 export interface CollectionFolder {
+  description?: string
   id: string
   name: string
   requests: CollectionItem[]
@@ -31,6 +32,7 @@ export type CollectionItem = CollectionRequest | CollectionFolder
 
 /** The existing requests field now holds ordered requests and folders, preserving saved flat collections. */
 export interface Collection extends CollectionSummary {
+  description?: string
   requests: CollectionItem[]
   env?: LevelEnv
   chosenEnv?: string | null
@@ -191,6 +193,18 @@ export function createCollection(name: string): Promise<void> {
     const index = await listCollections()
     index.push({id: collection.id, name})
     await writeStorage({[COLLECTION_KEY_PREFIX + collection.id]: collection, [COLLECTION_INDEX_KEY]: index})
+  })
+}
+
+/** Store a collection or folder description without overwriting concurrent tree edits. */
+export function saveDescription(id: string, levelId: string, description: string): Promise<void> {
+  return navigator.locks.request(COLLECTION_INDEX_KEY, async () => {
+    const collection = await readCollection(id)
+    if (!collection) throw new Error('This collection is no longer available.')
+    const level = findCollectionLevel(collection, levelId)
+    if (!level || 'editor' in level) throw new Error('This folder is no longer available.')
+    level.description = description
+    await writeStorage({[COLLECTION_KEY_PREFIX + id]: collection})
   })
 }
 

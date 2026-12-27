@@ -241,7 +241,7 @@ test('importing then exporting a fixture keeps every supported part and omits dr
   assert.equal(result.info._postman_id, 'fixture-widget-api')
   assert.equal(result.auth, undefined)
   assert.equal(result.item[0].auth, undefined)
-  for (const dropped of ['description', 'event', 'response', 'protocolProfileBehavior']) {
+  for (const dropped of ['event', 'protocolProfileBehavior']) {
     assert.ok(!json.includes(`"${dropped}":`))
   }
 })

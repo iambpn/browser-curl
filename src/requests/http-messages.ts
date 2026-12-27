@@ -39,8 +39,15 @@ export interface HttpResponsePayload {
   isBodyOmitted?: boolean
 }
 
-/** The message that the sidebar sends after it opens a request port. */
+/** A temporary Base64 part of one upload, delivered in order before its send message. */
+export interface UploadPart {
+  type: 'upload'
+  data: string
+}
+
+/** Start one HTTP request after checking the expected length of any uploaded body. */
 export interface HttpSendMessage {
+  multipartBytes?: number
   type: 'send'
   id: string
   editor: SentEditorState

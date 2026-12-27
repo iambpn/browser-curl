@@ -101,3 +101,28 @@ async function deleteRunningRequest({extension, api}) {
   expect(after[0].result.type).toBe('response')
 }
 test('keeps an in-flight history item deleted after its real response arrives', deleteRunningRequest)
+
+test('marks history results as successful or failed and highlights the full row', async ({extension, api}) => {
+  const panel = await extension.openPanel()
+  for (const url of [`${api.origin}/echo`, `${api.origin}/status/418`]) {
+    await fill(panel, '#request-url', url)
+    await send(panel)
+  }
+  await fill(panel, '#request-url', 'http://127.0.0.1:1/closed')
+  await click(panel, '#send-request')
+  await expectVisible(panel, '#request-error')
+  await click(panel, '#show-history')
+  const labels = panel.locator('[data-history-status-label]')
+  await expect(labels).toHaveText(['Failed', '418', '200'])
+  const results = await labels.evaluateAll((nodes) => nodes.map((node) => node.dataset.success))
+  expect(results).toEqual(['false', 'false', 'true'])
+  const item = panel.locator('.history-item').last()
+  const color = (locator) => locator.evaluate((node) => getComputedStyle(node).backgroundColor)
+  const idle = await color(item)
+  for (const part of ['.history-open', '.history-delete']) {
+    await item.locator(part).hover()
+    expect(await color(item)).not.toBe(idle)
+    expect(await color(item.locator('.history-open'))).toBe('rgba(0, 0, 0, 0)')
+    expect(await color(item.locator('.history-delete'))).toBe('rgba(0, 0, 0, 0)')
+  }
+})

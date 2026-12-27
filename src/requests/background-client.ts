@@ -4,6 +4,7 @@ import type {
   HttpRequestPayload,
   HttpControlMessage,
   HttpResultMessage,
+  UploadPart,
   HttpSendMessage
 } from './http-messages'
 import type {SentEditorState} from '../history/request-state'
@@ -15,7 +16,8 @@ import type {SentEditorState} from '../history/request-state'
 export function sendThroughBackground(
   request: HttpRequestPayload,
   editor: SentEditorState,
-  id: string
+  id: string,
+  multipart?: Uint8Array
 ): Promise<HttpResultMessage> {
   /** Connect a port for this request and settle the promise with its first result. */
   function connectRequestPort(
@@ -50,10 +52,30 @@ export function sendThroughBackground(
     port.onMessage.addListener(handleResult)
     port.onDisconnect.addListener(handleDisconnect)
     const message: HttpSendMessage = {type: 'send', id, editor, request}
-    port.postMessage(message)
+    try {
+      if (multipart) {
+        message.multipartBytes = multipart.byteLength
+        sendUpload(port, multipart)
+      }
+      port.postMessage(message)
+    } catch (error) {
+      finish()
+      port.disconnect()
+      reject(error instanceof Error ? error : new Error('Could not send the request.'))
+    }
   }
 
   return new Promise(connectRequestPort)
+}
+
+/** Keep each encoded upload message below Chromium’s 64 MiB port limit. */
+function sendUpload(port: chrome.runtime.Port, bytes: Uint8Array): void {
+  const size = 3 * 1024 * 1024
+  for (let offset = 0; offset < bytes.length; offset += size) {
+    const part = bytes.subarray(offset, offset + size)
+    const message: UploadPart = {type: 'upload', data: part.toBase64()}
+    port.postMessage(message)
+  }
 }
 
 /** Cancel by saved ID or delete history through the background's serialized operations. */

@@ -225,7 +225,11 @@ export function resolveEditor(chain: readonly (LevelEnv | undefined)[], chosenEn
       .map((row) => `${encodeEditorParameter(row.key)}=${encodeEditorParameter(row.value)}`).join('&')
     resolved.url = introduced.address + (query ? `?${query}` : '') + introduced.hash + resolvedHash
   }
-  resolved.body = replace(editor.body)
+  if (editor.bodyType === 'urlencoded' || editor.bodyType === 'formdata') {
+    resolveRows(resolved.fields ?? [])
+  } else {
+    resolved.body = replace(editor.body)
+  }
   const authFields: Record<string, string[]> = {
     bearer: ['bearer-token'], basic: ['basic-username', 'basic-password'],
     'api-key': ['api-key-name', 'api-key-value', 'api-key-location'], custom: ['custom-authorization']

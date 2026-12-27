@@ -1,7 +1,7 @@
 /** Real extension backup workflows with a simulated picker, real disk streams, and the production background worker. */
 import {readFile} from 'node:fs/promises'
 import {test, expect} from './fixtures.mjs'
-import {click, fill, send, storedCollections, storedWorkspace} from './panel-helpers.mjs'
+import {click, fill, send, storedCollections, storedWorkspace, openCollections, rowAction} from './panel-helpers.mjs'
 
 /** Return a real persistent directory instead of opening the native operating system picker. */
 async function installDirectoryPicker(panel) {
@@ -68,7 +68,7 @@ async function flushBackups(panel) {
 
 /** Open collection browsing and a separate Settings page with ready sync controls. */
 async function openSync(panel) {
-  if (!await panel.locator('#collections-dialog').isVisible()) await click(panel, '#show-collections')
+  if (!await panel.locator('#collections-dialog').isVisible()) await openCollections(panel)
   const settingsPage = await panel.context().newPage()
   const settingsUrl = new URL('/options/index.html#disk-sync-settings', panel.url())
   await settingsPage.goto(settingsUrl.href)
@@ -99,7 +99,7 @@ async function renameCollection(panel, name, replacement) {
   const label = panel.locator('[data-collection-name]', {hasText: name})
   const rows = panel.locator('.collection-row')
   const row = rows.filter({has: label})
-  await row.getByRole('button', {name: 'Rename', exact: true}).click()
+  await rowAction(row, 'Rename')
   const input = row.getByRole('textbox', {name: 'Name', exact: true})
   await input.fill(replacement)
   await input.press('Enter')
@@ -182,7 +182,7 @@ async function allCollectionChanges({extension}) {
   expect(imported.item[0].item[0].item[0].name).toBe('Create widget')
   const label = panel.locator('[data-collection-name]', {hasText: 'Added later'})
   const rows = panel.locator('.collection-row')
-  await rows.filter({has: label}).getByRole('button', {name: 'Delete', exact: true}).click()
+  await rowAction(rows.filter({has: label}), 'Delete')
   await flushBackups(panel)
   expect(await diskFiles(panel)).toEqual(files)
 }
@@ -492,10 +492,10 @@ async function unsupportedFolderAccess({extension}) {
   await settingsPage.goto(`chrome-extension://${extension.extensionId}/options/index.html`)
   await expect(settingsPage.locator('#disk-sync-unsupported')).toContainText('export collections manually')
   await expect(settingsPage.locator('#disk-sync-form')).toBeHidden()
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await expect(panel.locator('#disk-sync-form')).toHaveCount(0)
   await createCollection(panel, 'Manual')
-  await panel.getByRole('button', {name: 'Export', exact: true}).click()
+  await rowAction(panel.locator('.collection-row').first(), 'Export')
   await expect(panel.locator('#collection-export-warning')).toBeVisible()
 }
 test('explains unsupported folder access in Settings without breaking manual export', unsupportedFolderAccess)

@@ -10,7 +10,7 @@ const SOURCE_LABELS = {collection: 'Collection', folder: 'Folder', api: 'API'}
 function requestField(target: EventTarget | null): HTMLInputElement | HTMLTextAreaElement | undefined {
   const isTextField = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
   if (!isTextField) return
-  if (target.matches('#request-url, #request-body, .entry-row input[type="text"], .auth-fields input')) return target
+  if (target.matches('#request-url, #request-body, .entry-row input[type="text"], #fields-rows [data-field="value"], .auth-fields input')) return target
 }
 
 /**

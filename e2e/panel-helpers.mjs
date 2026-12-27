@@ -148,3 +148,22 @@ export function folderOption(...path) {
   const indent = '\u00a0'.repeat(4 * path.length)
   return `${indent}\u{1F4C1} ${path.join(' / ')}`
 }
+
+/** Open the collections dialog and expand every collection and folder, because the tree starts collapsed. */
+export async function openCollections(page) {
+  await click(page, '#show-collections')
+  await expect(page.locator('#collections-list > li').or(page.locator('#collections-empty:not([hidden])')).first()).toBeVisible()
+  await click(page, '#expand-collections')
+}
+
+/** Open the ⋯ menu of one row and return the named action. */
+export async function rowMenuItem(row, name) {
+  await row.locator('.collection-more').click()
+  return row.page().getByRole('menuitem', {name, exact: true})
+}
+
+/** Run one action from the ⋯ menu of a collection, folder, or request row. */
+export async function rowAction(row, name) {
+  const item = await rowMenuItem(row, name)
+  await item.click()
+}

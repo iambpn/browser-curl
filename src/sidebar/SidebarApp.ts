@@ -1,4 +1,5 @@
 /** The sidebar's request editor and response viewer. */
+import {RequestDocs} from './RequestDocs'
 import {controlSavedRequest, sendThroughBackground} from '../requests/background-client'
 import type {CurlImport} from '../requests/curl-import'
 import {buildRequest} from '../requests/request'
@@ -14,6 +15,8 @@ import {
 } from '../history/request-store'
 import {CollectionsPanel} from './CollectionsPanel'
 import {EnvAutocomplete} from './EnvAutocomplete'
+import {JsonBodyEditor} from './JsonBodyEditor'
+import {isJsonText, jsonNodes} from '../shared/json-highlight'
 import {requestEnvSuggestions} from '../env/suggestions'
 import type {EnvSuggestion} from '../env/suggestions'
 import {COLLECTION_KEY_PREFIX, chooseCollectionEnv, findCollectionLevel, findCollectionRequest, loadCollection} from '../collections/collection-store'
@@ -83,6 +86,20 @@ function editorStateFromDraft(draft: RequestDraft): EditorState {
   }
 }
 
+/** Encode a multipart body for the JSON port. History receives only a readable field list. */
+async function prepareMultipart(form: FormData, payload: HttpRequestPayload): Promise<Uint8Array> {
+  const response = new Response(form)
+  const contentType = response.headers.get('content-type')!
+  payload.headers.push(['content-type', contentType])
+  const lines = []
+  for (const [key, value] of form) {
+    const display = typeof value === 'string' ? value : value.name
+    lines.push(`${key} = ${display}`)
+  }
+  payload.body = lines.join('\n')
+  return response.bytes()
+}
+
 /** Convert the built fetch() values into plain data for the background script. */
 function toPayload(request: {url: URL; init: RequestInit}): HttpRequestPayload {
   const headers: HeaderPair[] = []
@@ -103,6 +120,11 @@ function displayHeaderName(name: string): string {
 function firstLine(text: string): string {
   const [line] = text.split('\n')
   return line.trim()
+}
+
+/** Report whether an HTTP status means success. Every other status shows as an error. */
+function isSuccessStatus(status = 0): boolean {
+  return status >= 200 && status < 300
 }
 
 /** Return the history status text: Running, the HTTP status, or Failed. */
@@ -150,8 +172,10 @@ class SidebarApp {
   private url = element<HTMLInputElement>('#request-url')
   private method = element<HTMLSelectElement>('#request-method')
   private send = element<HTMLButtonElement>('#send-request')
+  private docs = new RequestDocs(() => this.persistWorkspace())
   private body = element<HTMLTextAreaElement>('#request-body')
   private bodyType = element<HTMLSelectElement>('#body-type')
+  private bodyColors = new JsonBodyEditor(this.body, () => this.bodyType.value === 'json')
   private authType = element<HTMLSelectElement>('#auth-type')
   private nameButton = element<HTMLButtonElement>('#request-name')
   private nameInput = element<HTMLInputElement>('#request-name-input')
@@ -227,6 +251,7 @@ class SidebarApp {
     }
     this.addRow('params')
     this.addRow('headers')
+    this.addRow('fields')
     this.form.addEventListener('submit', this.sendRequest)
     this.send.addEventListener('click', this.handleSendClick)
     this.url.addEventListener('input', this.readUrlParameters)
@@ -396,6 +421,7 @@ class SidebarApp {
     if (result.type === 'response') {
       const response = result.response
       this.response = response
+      this.docs.setResponse(response)
       this.responseBody = response.body
       this.prettyBody = undefined
       const headers: string[] = []
@@ -438,6 +464,7 @@ class SidebarApp {
     this.runningId = undefined
     this.setLoading(false)
     this.response = undefined
+    this.docs.setResponse()
     this.responseBody = ''
     this.prettyBody = undefined
     this.responseHeaders = ''
@@ -523,8 +550,12 @@ class SidebarApp {
     time.dateTime = sentAt.toISOString()
     time.textContent = sentAt.toLocaleString()
     const status = item.querySelector<HTMLElement>('[data-history-status]')!
-    status.dataset.running = String(saved.state === 'running')
-    status.querySelector('[data-history-status-label]')!.textContent = historyStatusLabel(saved)
+    const isRunning = saved.state === 'running'
+    status.dataset.running = String(isRunning)
+    const label = status.querySelector<HTMLElement>('[data-history-status-label]')!
+    label.textContent = historyStatusLabel(saved)
+    label.classList.toggle('response-status', !isRunning)
+    label.dataset.success = String(isSuccessStatus(saved.httpStatus))
     const remove = item.querySelector<HTMLButtonElement>('[data-delete-history]')!
     remove.dataset.deleteHistory = saved.id
     remove.setAttribute('aria-label', `Delete ${saved.name}`)
@@ -767,8 +798,14 @@ class SidebarApp {
     const row = fragment.querySelector<HTMLDivElement>('.entry-row')!
     const enabled = row.querySelector<HTMLInputElement>('[data-field="enabled"]')!
     const key = row.querySelector<HTMLInputElement>('[data-field="key"]')!
-    const value = row.querySelector<HTMLInputElement>('[data-field="value"]')!
-    const label = group === 'params' ? 'parameter' : 'header'
+    const input = row.querySelector<HTMLInputElement>('[data-field="value"]')!
+    const value = group === 'fields' ? this.fieldValue(input) : input
+    const labels: Record<string, string> = {params: 'parameter', headers: 'header', fields: 'field'}
+    const label = labels[group]
+    const description = row.querySelector<HTMLTextAreaElement>('[data-field="description"]')!
+    description.setAttribute('aria-label', `${label} description`)
+    description.value = entry?.description ?? ''
+    if (group === 'fields') this.addUpload(row, entry?.fileNames)
     enabled.setAttribute('aria-label', `Include ${label}`)
     key.setAttribute('aria-label', `${label} key`)
     value.setAttribute('aria-label', `${label} value`)
@@ -781,6 +818,60 @@ class SidebarApp {
     if (focus) key.focus()
   }
 
+  /** Allow multiline form values without altering header and query inputs. */
+  private fieldValue(input: HTMLInputElement): HTMLTextAreaElement {
+    const field = document.createElement('textarea')
+    field.rows = 1
+    field.dataset.field = 'value'
+    field.placeholder = input.placeholder
+    field.spellcheck = false
+    input.replaceWith(field)
+    return field
+  }
+
+  /** Add the type and file cells to a form row. Show the chosen file names, or the remembered names after reopening. */
+  private addUpload(row: HTMLElement, names?: string[]): void {
+    const template = element<HTMLTemplateElement>('#upload-template')
+    const cells = template.content.cloneNode(true) as DocumentFragment
+    const type = cells.querySelector('select')!
+    const files = cells.querySelector<HTMLElement>('.field-files')!
+    const picker = files.querySelector('input')!
+    const note = files.querySelector('span')!
+    const value = row.querySelector<HTMLTextAreaElement>('[data-field="value"]')!
+    value.before(type)
+    value.after(files)
+    type.value = names ? 'file' : 'text'
+    picker.dataset.names = JSON.stringify(names ?? [])
+    /** Show the active input and mark missing local files. */
+    function refresh(): void {
+      const file = type.value === 'file'
+      value.hidden = file
+      files.hidden = !file
+      const selected = Array.from(picker.files ?? [], ({name}) => name)
+      const remembered = names?.length ? `Select again: ${names.join(', ')}` : ''
+      note.textContent = selected.length ? selected.join(', ') : remembered
+    }
+    type.addEventListener('change', refresh)
+    picker.addEventListener('change', refresh)
+    refresh()
+  }
+
+  /** Snapshot the chosen files in row order before the first asynchronous send step. */
+  private uploadFiles(): File[][] {
+    const inputs = document.querySelectorAll<HTMLInputElement>('#fields-rows input[type="file"]')
+    return Array.from(inputs, (input) => Array.from(input.files ?? []))
+  }
+
+  /** Read only names into the editor snapshot, never file bytes or paths. */
+  private readField(row: Element, entry: RequestEntry): void {
+    const type = row.querySelector('select')
+    if (type?.value !== 'file') return
+    const picker = row.querySelector<HTMLInputElement>('input[type="file"]')!
+    const files = Array.from(picker.files ?? [])
+    entry.fileNames = files.length ? files.map((file) => file.name) : JSON.parse(picker.dataset.names!)
+    if (this.bodyType.value === 'formdata') entry.value = ''
+  }
+
   /** Read rows in display order, including disabled and duplicate keys. */
   private readRows(group: string): RequestEntry[] {
     const rows = document.querySelectorAll(`#${group}-rows .entry-row`)
@@ -788,27 +879,35 @@ class SidebarApp {
     for (const row of rows) {
       const enabled = row.querySelector<HTMLInputElement>('[data-field="enabled"]')!
       const key = row.querySelector<HTMLInputElement>('[data-field="key"]')!
-      const value = row.querySelector<HTMLInputElement>('[data-field="value"]')!
-      entries.push({enabled: enabled.checked, key: key.value, value: value.value})
+      const value = row.querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-field="value"]')!
+      const entry: RequestEntry = {enabled: enabled.checked, key: key.value, value: value.value}
+      const description = row.querySelector<HTMLTextAreaElement>('[data-field="description"]')!.value
+      if (description) entry.description = description
+      if (group === 'fields') this.readField(row, entry)
+      entries.push(entry)
     }
     return entries
   }
 
-  /** Read URL parameters while retaining disabled rows and unfinished entries. */
+  /** Retain disabled rows and match query descriptions to each occurrence of a key. */
   private readUrlParameters = (): void => {
     if (isCurlCommand(this.url.value)) return
     const {search} = editorUrlParts(this.url.value.trim())
     if (search === this.lastUrlSearch) return
     this.lastUrlSearch = search
     const retained: RequestEntry[] = []
+    const active: RequestEntry[] = []
     for (const entry of this.readRows('params')) {
       if (!entry.enabled || !entry.key.trim()) retained.push(entry)
+      else active.push(entry)
     }
     element('#params-rows').replaceChildren()
     // A reference's name can itself contain query delimiters; decode it as one key or value.
     const params = new URLSearchParams(search.replace(/\{\{[^{}]*\}\}/g, encodeURIComponent))
     for (const [key, value] of params) {
-      this.addRow('params', {enabled: true, key, value})
+      const index = active.findIndex((entry) => entry.key === key)
+      const previous = index < 0 ? undefined : active.splice(index, 1)[0]
+      this.addRow('params', {enabled: true, key, value, description: previous?.description})
     }
     for (const entry of retained) this.addRow('params', entry)
     const rows = element('#params-rows')
@@ -897,6 +996,8 @@ class SidebarApp {
     const authValues: Record<string, string> = {}
     for (const [id, field] of this.authFields) authValues[id] = field.value
     return {
+      ...this.docs.read(),
+      ...this.formState(),
       name: this.nameInput.hidden ? this.requestName : this.nameInput.value.trim(),
       method: this.method.value,
       url: this.url.value,
@@ -907,6 +1008,20 @@ class SidebarApp {
       authType: this.authType.value,
       authValues
     }
+  }
+
+  /** Retain inactive form drafts across restarts without saving a placeholder row. */
+  private formState(): Partial<EditorState> {
+    const fields = this.readRows('fields')
+    const first = fields[0]
+    const empty = first?.enabled && !first.key && !first.value && !first.fileNames && !first.description
+    if (fields.length === 1 && empty) return this.isForm() ? {fields: []} : {}
+    return {fields}
+  }
+
+  /** Identify body formats that use editable rows. */
+  private isForm(): boolean {
+    return this.bodyType.value === 'urlencoded' || this.bodyType.value === 'formdata'
   }
 
   /** Replace every editor value and update the dependent labels, counts, and fields. */
@@ -926,6 +1041,8 @@ class SidebarApp {
     this.lastUrlSearch = editorUrlParts(state.url).search
     this.replaceRows('params', state.params)
     this.replaceRows('headers', state.headers)
+    this.docs.load(state)
+    this.replaceRows('fields', state.fields ?? [])
     this.body.value = state.body
     this.bodyType.value = state.bodyType
     this.authType.value = state.authType
@@ -997,7 +1114,7 @@ class SidebarApp {
     if (!remove) return
     const row = remove.closest('.entry-row')!
     const isParam = Boolean(row.closest('#params-rows'))
-    const group = isParam ? 'params' : 'headers'
+    const group = row.parentElement!.id.replace('-rows', '')
     row.remove()
     const rows = element(`#${group}-rows`)
     if (!rows.children.length) this.addRow(group)
@@ -1050,25 +1167,36 @@ class SidebarApp {
     note.hidden = !disabled
     note.textContent = ''
     if (disabled) {
-      note.textContent = `${method} requests do not send a body. Select POST, PUT, PATCH, DELETE, or OPTIONS to enable the editor.`
+      note.textContent = `${method} requests do not send a body. Select POST, PUT, PATCH, DELETE, or OPTIONS to edit the body.`
     }
     element('#request-method-label').textContent = method
     this.method.dataset.method = method
     this.updateBodyFormat()
   }
 
-  /** Update body format hints without changing or deleting the user's draft. */
+  /** Show the editor and hint for the body format. Hide them if the method sends no body, and always keep the user's draft. */
   private updateBodyFormat = (): void => {
+    const fields = element<HTMLFieldSetElement>('#form-fields')
+    const hasBody = !this.body.disabled
+    fields.hidden = !hasBody || !this.isForm()
+    fields.disabled = !hasBody
+    element('#json-editor').hidden = !hasBody || this.isForm()
+    const hint = element('#body-content-type')
+    hint.hidden = !hasBody
+    this.bodyColors.refresh()
+    const multipart = this.bodyType.value === 'formdata'
+    fields.classList.toggle('multipart', multipart)
+    if (this.isForm()) {
+      hint.textContent = multipart
+        ? 'BrowserCurl sets the multipart boundary. Select files again after reopening.'
+        : 'Default Content-Type: application/x-www-form-urlencoded'
+      return
+    }
     const isJson = this.bodyType.value === 'json'
     const contentType = isJson ? 'application/json' : 'text/plain'
     const format = isJson ? 'JSON' : 'Text'
     this.body.setAttribute('aria-label', `${format} request body`)
-    if (this.body.disabled) {
-      this.body.placeholder = `${this.method.value} requests do not send a body.`
-    } else {
-      this.body.placeholder = isJson ? '{\n  "name": "Hello, world"\n}' : 'Enter your request body…'
-    }
-    const hint = element('#body-content-type')
+    this.body.placeholder = isJson ? '{\n  "name": "Hello, world"\n}' : 'Enter your request body…'
     hint.textContent = `Default Content-Type: ${contentType}. A Content-Type in the Headers tab overrides this value.`
   }
 
@@ -1259,6 +1387,7 @@ class SidebarApp {
     this.send.textContent = 'Preparing…'
     try {
       const editor = this.readEditorState()
+      const uploads = this.uploadFiles()
       const link = this.collectionRequest ?? this.historySource
       const source = this.envSource()
       let resolved = editor
@@ -1286,11 +1415,14 @@ class SidebarApp {
       }
       if (this.disposed) return
       const draft: RequestDraft = {
-        ...resolved,
+        ...resolved, uploads,
         authorization: this.readAuthorization(resolved)
       }
       const request = buildRequest(draft)
       const payload = toPayload(request)
+      const body = request.init.body
+      const multipart = body instanceof FormData ? await prepareMultipart(body, payload) : undefined
+      if (this.disposed) return
       id = crypto.randomUUID()
       this.sentRequestIds.add(id)
       this.resetResponse()
@@ -1305,7 +1437,7 @@ class SidebarApp {
       const sentEditor: SentEditorState = {...editor}
       if (existingLink) sentEditor.collectionRequest = existingLink
       if (existingDestination) sentEditor.collectionDestination = existingDestination
-      const result = await sendThroughBackground(payload, sentEditor, id)
+      const result = await sendThroughBackground(payload, sentEditor, id, multipart)
       if (this.disposed || this.responseId !== id) return
       this.showResult(result, payload)
     } catch (error) {
@@ -1337,8 +1469,7 @@ class SidebarApp {
   private renderResponseStats(response: HttpResponsePayload): void {
     const status = `${response.status} ${response.statusText}`.trim()
     element('#response-status').textContent = status
-    const isSuccess = response.status >= 200 && response.status < 300
-    element('#response-status').dataset.success = String(isSuccess)
+    element('#response-status').dataset.success = String(isSuccessStatus(response.status))
     element('#response-time').textContent = `${response.durationMs} ms`
     const size = formatSize(response.size)
     element('#response-size').textContent = response.isTruncated ? `${size} (cut off)` : size
@@ -1432,10 +1563,18 @@ class SidebarApp {
     return this.prettyBody
   }
 
+  /** Return the Content-Type that the server sent, or an empty string. */
+  private responseContentType(): string {
+    const header = this.response?.headers.find(([key]) => key.toLowerCase() === 'content-type')
+    return header?.[1] ?? ''
+  }
+
   /** Render server text safely, without interpreting it as HTML. Runs for a new response or a format change. */
   private renderResponseBody = (): void => {
     const placeholder = this.response ? bodyPlaceholder(this.response) : undefined
-    this.responseContent.textContent = placeholder ?? this.formattedBody()
+    const text = placeholder ?? this.formattedBody()
+    const isJson = placeholder === undefined && isJsonText(this.responseBody, this.responseContentType())
+    this.responseContent.replaceChildren(...(isJson ? jsonNodes(text) : [text]))
     this.copyLabel.textContent = 'Copy'
   }
 
@@ -1476,6 +1615,7 @@ class SidebarApp {
     void requestDiskSync().catch(this.reportDiskSyncFailure)
     this.disposed = true
     this.envAutocomplete.dispose()
+    this.bodyColors.dispose()
     if (this.resizeStart) this.rememberResponseHeight()
     chrome.storage.onChanged.removeListener(this.handleStorageChange)
     document.body.classList.remove('is-resizing')

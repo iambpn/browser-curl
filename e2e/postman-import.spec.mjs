@@ -1,7 +1,7 @@
 /** Import files through the real picker, persist new collections, and send through the existing request path. */
 import {appendFile, readFile} from 'node:fs/promises'
 import {test, expect} from './fixtures.mjs'
-import {click, echoedRequest, expectHidden, forkBase, expectText, expectValue, send, storedCollections, storedHistory} from './panel-helpers.mjs'
+import {click, echoedRequest, expectHidden, forkBase, expectText, expectValue, send, storedCollections, storedHistory, openCollections, rowAction} from './panel-helpers.mjs'
 
 async function capture(panel, name) {
   if (process.env.FACTORY_EVIDENCE !== '1') return
@@ -22,17 +22,15 @@ async function chooseFile(panel, buffer, name = 'collection.json') {
 async function importAndSend({extension, api}) {
   let panel = await extension.openPanel()
   await panel.setViewportSize({width: 420, height: 1100})
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   const source = (await readFile(new URL('./data/postman-v2.1.json', import.meta.url), 'utf8')).replaceAll('TEST_ORIGIN', api.origin)
   await chooseFile(panel, source)
   await expect(panel.locator('[data-collection-name]')).toHaveText(['Imported Widget API'])
   await expect(panel.locator('[data-folder-name]')).toHaveText(['Widgets', 'Writes'])
   await expect(panel.locator('[data-collection-request-name]')).toHaveText(['Create widget', 'List widgets', 'Health'])
   await expect(panel.locator('[data-collection-method]')).toHaveText(['POST', 'GET', 'GET'])
-  await expect(panel.locator('#collection-import-warnings li')).toHaveCount(3)
-  await expect(panel.locator('#collection-import-warnings')).toContainText('Descriptions were dropped')
+  await expect(panel.locator('#collection-import-warnings li')).toHaveCount(1)
   await expect(panel.locator('#collection-import-warnings')).toContainText('Scripts and events were dropped')
-  await expect(panel.locator('#collection-import-warnings')).toContainText('Saved example responses were dropped')
   await expect(panel.locator('#collection-import-warnings')).toContainText('Create widget')
   await panel.screenshot({path: '.factory-evidence/postman-import.png'})
   await capture(panel, 'postman-import-tree-and-warnings')
@@ -81,8 +79,8 @@ async function importAndSend({extension, api}) {
   await expect(panel.locator('#request-error')).toContainText('“name”')
   await expect(panel.locator('#request-error')).toContainText('env “imported”')
   expect(api.requests).toHaveLength(count)
-  await click(panel, '#show-collections')
-  await panel.locator('.collection-row').filter({has: panel.locator('[data-collection-name]')}).getByRole('button', {name: 'Environments', exact: true}).last().click()
+  await openCollections(panel)
+  await rowAction(panel.locator('.collection-row').filter({has: panel.locator('[data-collection-name]')}).last(), 'Environments')
   await panel.locator('#env-base-name').fill('name')
   await click(panel, '#env-add-name')
   await expect(panel.locator('#env-base-name')).toHaveValue('')
@@ -112,7 +110,7 @@ async function importAndSend({extension, api}) {
   await extension.restart()
   panel = await extension.openPanel()
   await click(panel, '#clear-request')
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await expect(panel.locator('[data-collection-name]')).toHaveCount(2)
   await panel.locator('[data-open-collection-request]').filter({hasText: 'Health'}).last().click()
   await click(panel, '#auth-tab')
@@ -137,7 +135,7 @@ test('sends imported object URLs with decoded query rows and preserved empty pat
       }}}
     ]
   }
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await chooseFile(panel, JSON.stringify(source))
   for (const [name, path] of [['Raw object query', '/echo'], ['Reconstructed object URL', '//v1/widgets']]) {
     await panel.locator('[data-open-collection-request]').filter({hasText: name}).click()
@@ -152,7 +150,7 @@ test('sends imported object URLs with decoded query rows and preserved empty pat
     expect((await echoedRequest(panel)).url).toBe(`${path}?q=hello+world&encoded+key=a%2Bb%26c%3Dd`)
     expect(api.requests.at(-1).url).toBe(`${path}?q=hello+world&encoded+key=a%2Bb%26c%3Dd`)
     await capture(panel, path === '/echo' ? 'postman-object-query-sent' : 'postman-empty-path-segment-sent')
-    await click(panel, '#show-collections')
+    await openCollections(panel)
   }
 })
 
@@ -164,7 +162,7 @@ test('imported raw URL references in disabled query rows do not block sending', 
       raw: `${api.origin}/echo?skip={{missing}}`, query: [{key: 'skip', value: '{{missing}}', disabled: true}]
     }}}]
   }
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await chooseFile(panel, JSON.stringify(source))
   await panel.locator('[data-open-collection-request]').click()
   await expect(panel.locator('#request-url')).toHaveValue(`${api.origin}/echo?skip={{missing}}`)
@@ -182,7 +180,7 @@ for (const [name, source, error] of [
 ]) {
   test(`rejects ${name} with a panel error and no new collection`, async ({extension}) => {
     const panel = await extension.openPanel()
-    await click(panel, '#show-collections')
+    await openCollections(panel)
     await chooseFile(panel, source, 'wrong-file.json')
     await expect(panel.locator('#collections-error')).toContainText(error)
     expect(await panel.evaluate(storedCollections)).toEqual({index: [], collections: []})
@@ -190,3 +188,123 @@ for (const [name, source, error] of [
     await capture(panel, `postman-rejected-${name.replaceAll(' ', '-')}`)
   })
 }
+
+test('edits notes and examples and sends imported form fields through Chromium', async ({extension, api}) => {
+  const panel = await extension.openPanel()
+  await panel.setViewportSize({width: 420, height: 880})
+  const schema = 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'
+  const url = api.origin + '/echo'
+  const urlencoded = [{key: 'q', value: '{{word}}'}, {key: 'skip', value: '{{absent}}', disabled: true}]
+  const formdata = [{key: 'title', value: 'Photo'}, {key: 'image', type: 'file', src: '/private/photo.txt'}]
+  const example = {name: 'Created', code: 201, status: 'Created', body: '{"ok":true}', header: [{key: 'X-Id', value: '42'}]}
+  const source = {
+    info: {name: 'Forms', schema, description: 'Original'},
+    variable: [{key: 'word', value: 'a & b'}],
+    item: [
+      {name: 'Search', response: [example], request: {method: 'POST', url, description: 'Search notes', body: {mode: 'urlencoded', urlencoded}}},
+      {name: 'Upload', request: {method: 'POST', url, body: {mode: 'formdata', formdata}}}
+    ]
+  }
+  await openCollections(panel)
+  await chooseFile(panel, JSON.stringify(source))
+  await rowAction(panel.locator('.collection-row').first(), 'Description')
+  await expectValue(panel, '#level-notes', 'Original')
+  await panel.locator('#level-notes').fill('Edited')
+  await panel.screenshot({path: '.playwright/notes.png'})
+  await click(panel, '#notes-form [type=submit]')
+  await expectHidden(panel, '#notes-dialog')
+  const requests = panel.locator('[data-open-collection-request]')
+  await requests.first().click()
+  await click(panel, '#body-tab')
+  await expectValue(panel, '#body-type', 'urlencoded')
+  const firstField = panel.locator('#fields-rows .entry-row').first()
+  await firstField.locator('[data-field="description"]').fill('Search term')
+  await panel.locator('#form-fields').scrollIntoViewIfNeeded()
+  await panel.screenshot({path: '.playwright/encoded.png'})
+  await send(panel)
+  const received = await echoedRequest(panel)
+  expect(received.body).toBe('q=a+%26+b')
+  await click(panel, '#docs-tab')
+  await expectValue(panel, '#description', 'Search notes')
+  await panel.locator('#description').fill('Edited request')
+  await click(panel, '#examples summary')
+  await expect(panel.locator('#examples pre')).toContainText('X-Id: 42')
+  await panel.locator('#example-name').fill('Live search')
+  await click(panel, '#save-example')
+  await expect(panel.locator('#examples summary')).toHaveCount(2)
+  await panel.locator('#examples summary').first().click()
+  await panel.screenshot({path: '.playwright/docs.png'})
+  await click(panel, '#examples .example:first-child button')
+  await click(panel, '#save-request')
+  await expectText(panel, '#collection-save-status', 'Request saved to collection.')
+  const saved = await panel.evaluate(storedCollections)
+  expect(saved.collections[0].description).toBe('Edited')
+  const search = saved.collections[0].requests[0].editor
+  expect(search.description).toBe('Edited request')
+  expect(search.fields[0].description).toBe('Search term')
+  expect(search.examples.map(({name}) => name)).toEqual(['Live search'])
+  await openCollections(panel)
+  await requests.last().click()
+  await expectHidden(panel, '#collections-dialog')
+  await click(panel, '#body-tab')
+  await expectValue(panel, '#body-type', 'formdata')
+  await panel.locator('#form-fields').scrollIntoViewIfNeeded()
+  await panel.screenshot({path: '.playwright/form.png'})
+  await firstField.locator('[data-field=value]').fill('Photo\ncaption')
+  await click(panel, '#send-request')
+  await expect(panel.locator('#request-error')).toContainText('Select files')
+  const picker = panel.locator('#fields-rows input[type=file]').last()
+  await picker.setInputFiles({name: 'new.txt', mimeType: 'text/plain', buffer: Buffer.from('upload data')})
+  await send(panel)
+  const upload = await echoedRequest(panel)
+  expect(upload.headers['content-type']).toMatch(/^multipart\/form-data; boundary=/)
+  expect(upload.body).toContain('filename="new.txt"')
+  expect(upload.body).toContain('upload data')
+  expect(upload.body).toContain('Photo\r\ncaption')
+  const history = await panel.evaluate(storedHistory)
+  const sent = history.find(({editor}) => editor.name === 'Upload')
+  expect(sent.request.body).not.toContain('upload data')
+  expect(sent.editor.fields[1].fileNames).toEqual(['new.txt'])
+  await panel.reload()
+  await click(panel, '#body-tab')
+  await expect(panel.locator('#fields-rows')).toContainText('Select again: new.txt')
+  await click(panel, '#send-request')
+  await expect(panel.locator('#request-error')).toContainText('Select files')
+})
+
+test('keeps folder and field descriptions when editing query values and saving', async ({extension, api}) => {
+  const panel = await extension.openPanel()
+  await panel.setViewportSize({width: 480, height: 980})
+  const schema = 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'
+  const query = [{key: 'page', value: '1', description: 'Page number'}]
+  const header = [{key: 'X-Language', value: 'en', description: 'Language'}]
+  const url = {raw: api.origin + '/echo?page=1', query}
+  const request = {name: 'List', request: {url, header}}
+  const folder = {name: 'Lists', description: {content: 'Original notes'}, item: [request]}
+  const collection = {info: {name: 'Utilities', schema}, item: [folder]}
+  await openCollections(panel)
+  await chooseFile(panel, JSON.stringify(collection))
+  const folderRow = panel.locator('.collection-row').filter({has: panel.locator('[data-folder-name]')})
+  await rowAction(folderRow, 'Description')
+  await expectValue(panel, '#level-notes', 'Original notes')
+  await panel.locator('#level-notes').fill('List endpoints')
+  await click(panel, '#notes-form [type=submit]')
+  await expectHidden(panel, '#notes-dialog')
+  await click(panel, '[data-open-collection-request]')
+  await panel.locator('#request-url').fill(api.origin + '/echo?page=2')
+  await expectValue(panel, '#params-rows textarea', 'Page number')
+  await panel.locator('#params-rows textarea').fill('Starts at one')
+  await panel.screenshot({path: '.playwright/params.png'})
+  await click(panel, '#headers-tab')
+  await expectValue(panel, '#headers-rows textarea', 'Language')
+  await panel.locator('#headers-rows textarea').fill('Locale')
+  await panel.screenshot({path: '.playwright/headers.png'})
+  await click(panel, '#save-request')
+  await expectText(panel, '#collection-save-status', 'Request saved to collection.')
+  const saved = await panel.evaluate(storedCollections)
+  const stored = saved.collections[0].requests[0]
+  expect(stored.description).toBe('List endpoints')
+  const {editor} = stored.requests[0]
+  expect(editor.params[0].description).toBe('Starts at one')
+  expect(editor.headers[0].description).toBe('Locale')
+})

@@ -3,7 +3,7 @@
     "name": "Imported Widget API",
     "_postman_id": "fixture-widget-api",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Documentation that browsercurl cannot keep."
+    "description": "Widget API documentation."
   },
   "variable": [{"key": "unused", "value": "{{unchanged}}", "type": "string"}],
   "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "collection-token", "type": "string"}]},

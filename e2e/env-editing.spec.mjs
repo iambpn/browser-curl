@@ -1,7 +1,7 @@
 /** Complete env edits through the real panel at collection, folder, and request levels. */
 import {appendFile} from 'node:fs/promises'
 import {test, expect} from './fixtures.mjs'
-import {click, deleteSelectedFork, fill, forkBase, send, echoedRequest, storedCollections, folderOption} from './panel-helpers.mjs'
+import {click, deleteSelectedFork, fill, forkBase, send, echoedRequest, storedCollections, folderOption, openCollections, rowAction} from './panel-helpers.mjs'
 
 async function proof(panel, name) {
   if (process.env.FACTORY_EVIDENCE !== '1') return
@@ -14,8 +14,8 @@ function row(panel, name) {
 }
 
 async function openEnv(panel, level) {
-  await click(panel, '#show-collections')
-  await row(panel, level).getByRole('button', {name: 'Environments', exact: true}).click()
+  await openCollections(panel)
+  await rowAction(row(panel, level), 'Environments')
   await expect(panel.locator('#env-editor')).toBeVisible()
 }
 
@@ -40,7 +40,7 @@ async function setup(panel, api, level) {
   await fill(panel, '#new-collection-name', 'API')
   await click(panel, '#confirm-save-as')
   await expect(panel.locator('#save-as-dialog')).toBeHidden()
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await row(panel, 'API').getByRole('button', {name: 'Add folder', exact: true}).click()
   await fill(panel, '#collection-item-name', 'Folder')
   await click(panel, '#confirm-collection-item')

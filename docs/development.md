@@ -137,7 +137,7 @@ src/
   requests/      Request building, cURL parsing, messaging, and HTTP execution
   responses/     Response formatting and saved panel height
   settings/      Response size settings and validation
-  shared/        Browser storage helpers
+  shared/        Browser storage helpers and JSON colors
   sidebar/       Sidebar markup, styles, startup, and feature coordination
 ```
 

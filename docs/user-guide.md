@@ -4,9 +4,22 @@ For the first steps, see [Usage](../README.md#usage). For saved requests and var
 
 ## Request editor
 
-Set the HTTP method, URL, query parameters, headers, and JSON or text body. Keep disabled rows for later use.
+Set the HTTP method, URL, query parameters, headers, and body. Keep disabled rows for later use.
 Press **Ctrl+Enter** or **Command+Enter** to send the request.
 Select **Clear** to empty the editor and visible response. Saved history and running requests remain available.
+
+### Request body
+
+In the **Body** tab, choose one of these formats:
+
+- **JSON** or **Text:** Enter the body in the editor. The editor shows JSON in colors, up to 30,000 characters.
+- **URL-encoded:** Add a row for each form field.
+- **Form-data:** Add a row for each form field. To upload one or more files, select **File** in the **Type** column.
+
+GET and HEAD requests do not send a body, so the **Body** tab hides the editor for these methods. Your body returns when you select another method.
+A Content-Type in the **Headers** tab overrides the default value for each format except **Form-data**. For **Form-data**, browsercurl always sets the Content-Type.
+
+browsercurl remembers only the names of the selected files. When you reopen a request, select the files again before you send it.
 
 ### Authorization
 
@@ -22,7 +35,7 @@ Requests keep running after the panel closes. Reopen the panel to view the resul
 
 ## Response viewer
 
-Inspect status, headers, size, and duration. Switch between raw text and formatted JSON, then copy the result. You can resize the response area.
+Inspect status, headers, size, and duration. Switch between raw text and formatted JSON, then copy the result. JSON has colors, except for text longer than 200,000 characters. You can resize the response area.
 
 ### Request tab
 

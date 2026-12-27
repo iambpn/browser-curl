@@ -1,7 +1,7 @@
 /** Postman import exposes editor values, ordered items, metadata, and warnings without browser APIs. */
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {importPostmanCollection} from '../src/collections/postman-converter.ts'
+import {exportPostmanCollection, importPostmanCollection} from '../src/collections/postman-converter.ts'
 import {buildRequest} from '../src/requests/request.ts'
 
 function file(item = [], extra = {}, version = '2.1.0') {
@@ -176,7 +176,7 @@ test('imports JSON and text raw bodies without replacing variable text', () => {
 })
 
 test('drops each unsupported body mode with an empty body and one warning naming all affected requests', () => {
-  for (const mode of ['urlencoded', 'formdata', 'file', 'graphql']) {
+  for (const mode of ['file', 'graphql']) {
     const {collection, warnings} = importPostmanCollection(file(['First', 'Second'].map((name) => ({
       name, request: {url: 'https://example.com', body: {mode, [mode]: ['dropped']}}
     }))))
@@ -257,7 +257,7 @@ test('maps supported methods and warns once per unsupported method or auth type 
   for (const warning of warnings) for (const name of ['First', 'Second']) assert.ok(warning.includes(name))
 })
 
-test('drops scripts, descriptions, examples, and protocol settings with one warning per kind and affected paths', () => {
+test('keeps descriptions and examples while warning about scripts and protocol settings', () => {
   const {collection, warnings} = importPostmanCollection(file([
     {name: 'Folder', description: 'folder notes', event: [{script: {exec: ['folder script']}}], item: [
       {name: 'First', description: 'item notes', event: [{script: {exec: ['script']}}], response: [{name: 'Example'}],
@@ -265,16 +265,20 @@ test('drops scripts, descriptions, examples, and protocol settings with one warn
     ]},
     {name: 'Second', response: [{name: 'Other example'}], request: {url: '{{url}}'}}
   ], {event: [{script: {exec: ['collection script']}}], protocolProfileBehavior: {followRedirects: false}}))
-  assert.equal(warnings.length, 4)
-  for (const kind of ['Scripts and events', 'Descriptions', 'Saved example responses', 'Protocol profile settings']) {
-    assert.ok(warnings.some((warning) => warning.includes(kind)))
-  }
-  const examples = warnings.find((warning) => warning.includes('Saved example responses'))
-  assert.ok(examples.includes('Folder / First') && examples.includes('Second'))
-  assert.ok(warnings.find((warning) => warning.includes('Scripts and events')).includes('Example API'))
-  assert.ok(warnings.find((warning) => warning.includes('Descriptions')).includes('Folder'))
-  assert.equal(collection.requests[0].description, undefined)
-  assert.equal(collection.requests[0].requests[0].response, undefined)
+  assert.equal(warnings.length, 2)
+  const [folder, second] = collection.requests
+  const {editor} = folder.requests[0]
+  assert.equal(folder.description, 'folder notes')
+  assert.equal(editor.itemDescription, 'item notes')
+  assert.equal(editor.description, 'request notes')
+  assert.equal(editor.headers[0].description, 'header notes')
+  assert.equal(editor.examples[0].name, 'Example')
+  assert.equal(second.editor.examples[0].name, 'Other example')
+  assert.match(warnings[0], /Scripts and events.*Example API/)
+  assert.match(warnings[1], /Protocol profile settings/)
+  const output = exportPostmanCollection(collection)
+  const imported = importPostmanCollection(output.json)
+  assert.deepEqual(imported.collection.requests[0].requests[0].editor.examples, editor.examples)
 })
 
 test('rejects invalid JSON, v1, unsupported schema versions, non-collections, and malformed item trees clearly', () => {
@@ -295,4 +299,45 @@ test('imports headers stored as Postman header text, preserving colons and varia
     {enabled: true, key: 'X-Token', value: '{{token}}'},
     {enabled: true, key: 'X-Link', value: 'https://example.com:8080'}
   ])
+})
+
+test('round trips form fields and notes without local file paths and requires fresh files', () => {
+  const formdata = [
+    {key: 'caption', value: 'Hello', type: 'text', description: {content: 'Caption'}},
+    {key: 'photo', type: 'file', src: ['/private/a.png', 'C:\\photos\\b.png']},
+    {key: 'skip', type: 'file', disabled: true}
+  ]
+  const request = {url: 'https://example.com', method: 'POST', body: {mode: 'formdata', formdata}}
+  const source = file([{name: 'Upload', request}])
+  const {collection, warnings} = importPostmanCollection(source)
+  assert.deepEqual(warnings, [])
+  const {editor} = collection.requests[0]
+  assert.deepEqual(editor.fields[1].fileNames, ['a.png', 'b.png'])
+  const draft = {...editor, authorization: {type: 'none'}}
+  assert.throws(() => buildRequest(draft), /Select files/)
+  draft.uploads = [[], [new File(['a'], 'a.png'), new File(['b'], 'b.png')]]
+  const {body} = buildRequest(draft).init
+  assert.equal(body.getAll('photo').length, 2)
+  assert.equal(body.has('skip'), false)
+  const {json} = exportPostmanCollection(collection)
+  assert.doesNotMatch(json, /private|photos/)
+  const copy = importPostmanCollection(json)
+  assert.deepEqual(copy.collection.requests[0].editor.fields, editor.fields)
+})
+
+test('encodes repeated form keys once and preserves disabled rows on export', () => {
+  const urlencoded = [
+    {key: 'q', value: 'a+b & c'}, {key: 'q', value: '2'}, {key: 'q', value: 'skip', disabled: true}
+  ]
+  const request = {url: 'https://example.com', method: 'POST', body: {mode: 'urlencoded', urlencoded}}
+  const {collection} = importPostmanCollection(file([{name: 'Form', request}]))
+  const {editor} = collection.requests[0]
+  const draft = {...editor, authorization: {type: 'none'}}
+  const {init} = buildRequest(draft)
+  assert.equal(init.body, 'q=a%2Bb+%26+c&q=2')
+  assert.equal(init.headers.get('content-type'), 'application/x-www-form-urlencoded')
+  assert.equal(buildRequest({...draft, method: 'GET'}).init.body, undefined)
+  const {json} = exportPostmanCollection(collection)
+  const copy = importPostmanCollection(json)
+  assert.deepEqual(copy.collection.requests[0].editor.fields, editor.fields)
 })

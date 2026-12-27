@@ -1,7 +1,7 @@
 /** Export real saved collections through the credential note and browser download. */
 import {appendFile, readFile} from 'node:fs/promises'
 import {test, expect} from './fixtures.mjs'
-import {click, expectHidden, fill, storedCollections} from './panel-helpers.mjs'
+import {click, expectHidden, fill, storedCollections, openCollections, rowAction, rowMenuItem} from './panel-helpers.mjs'
 
 const schema = 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'
 
@@ -46,7 +46,7 @@ test('cancels the credential note without downloading, then exports the saved ne
   await click(panel, '#auth-tab')
   await expect(panel.locator('#auth-panel .help-text').last()).toContainText('collections')
   await capture(panel, 'export-credentials-help')
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   const source = (await readFile(new URL('./data/postman-v2.1.json', import.meta.url), 'utf8')).replaceAll('TEST_ORIGIN', api.origin)
   const chooserReady = panel.waitForEvent('filechooser')
   await click(panel, '#import-collection')
@@ -54,9 +54,12 @@ test('cancels the credential note without downloading, then exports the saved ne
   const row = collectionRow(panel, 'Imported Widget API')
   await expect(row).toBeVisible()
   await click(panel, '#dismiss-collection-import')
-  await expect(panel.locator('.collection-row').filter({has: panel.locator('[data-folder-name]')}).getByRole('button', {name: 'Export', exact: true})).toHaveCount(0)
+  const folderRow = panel.locator('.collection-row').filter({has: panel.locator('[data-folder-name]')}).first()
+  await expect(await rowMenuItem(folderRow, 'Rename')).toBeVisible()
+  await expect(panel.getByRole('menuitem', {name: 'Export', exact: true})).toHaveCount(0)
+  await panel.keyboard.press('Escape')
   const before = await panel.evaluate(storedCollections)
-  await row.getByRole('button', {name: 'Export', exact: true}).click()
+  await rowAction(row, 'Export')
   await expect(panel.locator('#collection-export-warning')).toContainText('excludes environment values')
   await expect(panel.locator('#collection-export-warning')).toContainText('Credentials entered directly in request fields are included.')
   await expect(panel.locator('#collection-export-warning')).toContainText('Imported Widget API')
@@ -70,12 +73,12 @@ test('cancels the credential note without downloading, then exports the saved ne
   expect(await panel.evaluate(() => window.exportUrls.created)).toHaveLength(0)
   expect(await panel.evaluate(storedCollections)).toEqual(before)
   await capture(panel, 'export-cancelled')
-  await row.getByRole('button', {name: 'Export', exact: true}).click()
+  await rowAction(row, 'Export')
   const {download, json} = await confirmDownload(panel)
   await expectHidden(panel, '#collection-export-warning')
   expect(downloads).toHaveLength(1)
   expect(download.suggestedFilename()).toBe('Imported Widget API.postman_collection.json')
-  expect(json.info).toEqual({name: 'Imported Widget API', _postman_id: 'fixture-widget-api', schema})
+  expect(json.info).toEqual({name: 'Imported Widget API', description: 'Widget API documentation.', _postman_id: 'fixture-widget-api', schema})
   expect(json.variable).toEqual([{key: 'unused', value: ''}])
   expect(json.item.map(item => item.name)).toEqual(['Widgets', 'Health'])
   expect(json.item[0].item.map(item => item.name)).toEqual(['Writes', 'List widgets'])
@@ -91,7 +94,8 @@ test('cancels the credential note without downloading, then exports the saved ne
     auth: {type: 'bearer', bearer: [{key: 'token', value: 'folder-token', type: 'string'}]}
   })
   expect(json.item[1].request.auth.bearer[0].value).toBe('collection-token')
-  for (const dropped of ['event', 'response', 'description']) expect(JSON.stringify(json)).not.toContain(`"${dropped}":`)
+  expect(item.response).toEqual([{name: 'Saved example', code: 200, body: '{}'}])
+  expect(item.event).toBeUndefined()
   expect(await panel.evaluate(storedCollections)).toEqual(before)
   await expect.poll(() => panel.evaluate(() => window.exportUrls.revoked.length)).toBe(1)
   const urls = await panel.evaluate(() => window.exportUrls)
@@ -103,23 +107,23 @@ test('cancels the credential note without downloading, then exports the saved ne
 
 test('persists a generated Postman ID before download and reuses it after restart', async ({extension}) => {
   let panel = await extension.openPanel()
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await click(panel, '#new-collection')
   await fill(panel, '#collection-item-name', 'API / <test>:?*')
   await click(panel, '#confirm-collection-item')
-  const exportButton = () => collectionRow(panel, 'API / <test>:?*').getByRole('button', {name: 'Export', exact: true})
-  await exportButton().click()
+  const exportRow = () => rowAction(collectionRow(panel, 'API / <test>:?*'), 'Export')
+  await exportRow()
   await click(panel, '#cancel-collection-export')
   expect((await panel.evaluate(storedCollections)).collections[0].postmanId).toBeUndefined()
-  await exportButton().click()
+  await exportRow()
   const first = await confirmDownload(panel)
   expect(first.download.suggestedFilename()).toBe('API _ _test____.postman_collection.json')
   expect(first.json.info._postman_id).toMatch(/^[0-9a-f-]{36}$/)
   expect((await panel.evaluate(storedCollections)).collections[0].postmanId).toBe(first.json.info._postman_id)
   await extension.restart()
   panel = await extension.openPanel()
-  await click(panel, '#show-collections')
-  await exportButton().click()
+  await openCollections(panel)
+  await exportRow()
   expect((await confirmDownload(panel)).json).toEqual(first.json)
   await capture(panel, 'export-stable-id-after-restart')
 })
@@ -128,11 +132,11 @@ test('does not download when saving the generated ID fails and allows retry', as
   const panel = await extension.openPanel()
   const downloads = []
   panel.on('download', download => downloads.push(download))
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await click(panel, '#new-collection')
   await fill(panel, '#collection-item-name', 'Retry export')
   await click(panel, '#confirm-collection-item')
-  await collectionRow(panel, 'Retry export').getByRole('button', {name: 'Export', exact: true}).click()
+  await rowAction(collectionRow(panel, 'Retry export'), 'Export')
   await panel.evaluate(() => {
     const set = chrome.storage.local.set.bind(chrome.storage.local)
     chrome.storage.local.set = () => {
@@ -161,8 +165,8 @@ test('exports a manually saved request with untouched Params without adding a qu
   await expectHidden(panel, '#save-as-dialog')
   const saved = await panel.evaluate(storedCollections)
   expect(saved.collections[0].requests[0].editor.params).toEqual([{enabled: true, key: '', value: ''}])
-  await click(panel, '#show-collections')
-  await collectionRow(panel, 'Manual API').getByRole('button', {name: 'Export', exact: true}).click()
+  await openCollections(panel)
+  await rowAction(collectionRow(panel, 'Manual API'), 'Export')
   const {json} = await confirmDownload(panel)
   expect(json.item[0].request.url.raw).toBe('https://example.com/health')
   expect(json.item[0].request.url.query).toEqual([])
@@ -173,12 +177,12 @@ test('cancelling a confirmed export invalidates its delayed download when the sa
   const panel = await extension.openPanel()
   const downloads = []
   panel.on('download', download => downloads.push(download))
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await click(panel, '#new-collection')
   await fill(panel, '#collection-item-name', 'Delayed export')
   await click(panel, '#confirm-collection-item')
-  const exportButton = collectionRow(panel, 'Delayed export').getByRole('button', {name: 'Export', exact: true})
-  await exportButton.click()
+  const exportedRow = collectionRow(panel, 'Delayed export')
+  await rowAction(exportedRow, 'Export')
   await panel.evaluate(() => {
     const get = chrome.storage.local.get.bind(chrome.storage.local)
     chrome.storage.local.get = (keys, callback) => {
@@ -197,7 +201,7 @@ test('cancelling a confirmed export invalidates its delayed download when the sa
   await panel.waitForFunction(() => typeof window.finishExportRead === 'function')
   await expect(panel.locator('#confirm-collection-export')).toBeDisabled()
   await click(panel, '#cancel-collection-export')
-  await exportButton.click()
+  await rowAction(exportedRow, 'Export')
   await expect(panel.locator('#collection-export-warning')).toBeVisible()
   await panel.evaluate(() => window.finishExportRead())
   // Enabled again means the old async confirmation has finished, including its download guard.

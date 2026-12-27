@@ -15,6 +15,7 @@ import type {
   HttpResponsePayload,
   HttpResultMessage,
   HttpSendMessage,
+  UploadPart,
   HttpControlMessage
 } from './http-messages'
 
@@ -78,7 +79,8 @@ async function sendHttpRequest(
   signal: AbortSignal,
   runWithHeaderRules: HeaderRuleRunner,
   recordSentHeaders: SentHeadersRecorder,
-  maxBytes: number
+  maxBytes: number,
+  multipart?: Blob
 ): Promise<HttpResponsePayload> {
   const url = new URL(request.url)
   const sortedHeaders = sortRequestHeaders(request.headers)
@@ -92,7 +94,7 @@ async function sendHttpRequest(
     return fetch(url, {
       method: request.method,
       headers,
-      body: request.body,
+      body: multipart ?? request.body,
       credentials: 'omit',
       cache: 'no-store',
       signal
@@ -206,6 +208,7 @@ export function createHttpRequestHandlers(
     const controller = new AbortController()
     let isPortOpen = true
     let timedOut = false
+    const parts: BlobPart[] = []
     let started = false
 
     /** Stop a request that takes longer than the timeout. */
@@ -215,6 +218,7 @@ export function createHttpRequestHandlers(
     }
     /** Detach the panel without canceling the background request or its persistence. */
     function handleDisconnect(): void {
+      parts.length = 0
       isPortOpen = false
     }
 
@@ -241,7 +245,7 @@ export function createHttpRequestHandlers(
      * Save a send attempt first, then persist its result even after the panel closes.
      * The panel receives the body up to the maximum response size. History omits a body larger than the history limit.
      */
-    async function runRequest(message: HttpSendMessage): Promise<void> {
+    async function runRequest(message: HttpSendMessage, multipart?: Blob): Promise<void> {
       controllers.set(message.id, controller)
       const settings = await loadSettings().catch(useDefaultSettings)
       const maxResponseBytes = megabytesToBytes(settings.maxResponseMb)
@@ -275,7 +279,8 @@ export function createHttpRequestHandlers(
           controller.signal,
           runWithHeaderRules,
           recordSentHeaders,
-          maxResponseBytes
+          maxResponseBytes,
+          multipart
         )
         result = {type: 'response', response}
       } catch (error) {
@@ -303,11 +308,26 @@ export function createHttpRequestHandlers(
       reply(result)
     }
 
-    /** Accept one send message. Explicit cancellation uses the separate ID-based control listener. */
-    function handlePortMessage(message: HttpSendMessage): void {
-      if (message?.type !== 'send' || started) return
+    /** Assemble one upload per port and reject incomplete bodies before writing history or sending. */
+    function handlePortMessage(message: HttpSendMessage | UploadPart): void {
+      if (started || !isPortOpen) return
+      if (message?.type === 'upload') {
+        try {
+          parts.push(Uint8Array.fromBase64(message.data))
+        } catch {
+          reply({type: 'error', message: 'Could not read the uploaded files.'})
+        }
+        return
+      }
+      if (message?.type !== 'send') return
       started = true
-      void runRequest(message)
+      const multipart = parts.length ? new Blob(parts) : undefined
+      parts.length = 0
+      if (multipart?.size !== message.multipartBytes) {
+        reply({type: 'error', message: 'The upload was incomplete. Select the files and try again.'})
+        return
+      }
+      void runRequest(message, multipart)
     }
 
     port.onDisconnect.addListener(handleDisconnect)

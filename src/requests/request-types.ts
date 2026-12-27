@@ -2,6 +2,8 @@
 
 /** An editable query parameter or header. Disabled entries stay in the editor. */
 export interface RequestEntry {
+  description?: string
+  fileNames?: string[]
   enabled: boolean
   key: string
   value: string
@@ -27,5 +29,7 @@ export interface RequestDraft {
   headers: RequestEntry[]
   body: string
   bodyType: string
+  fields?: RequestEntry[]
+  uploads?: File[][]
   authorization: RequestAuthorization
 }
