@@ -489,7 +489,7 @@ h1, h2, h3, p {
 }
 
 /* In a narrow panel, New request shows only its plus icon so the header fits on one line. */
-@media (max-width: 510px) {
+@media (max-width: 530px) {
   .app-header {
     padding-left: 14px;
     padding-right: 14px;
@@ -955,7 +955,7 @@ main {
   white-space: nowrap;
 }
 
-@media (max-width: 415px) {
+@media (max-width: 435px) {
   .app-header {
     height: auto;
     min-height: 64px;

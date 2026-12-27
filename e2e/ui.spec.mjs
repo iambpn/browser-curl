@@ -249,11 +249,18 @@ function headerFits() {
 }
 
 /** Check the header at the widths where its layout changes and between them. */
+async function expectHeaderFits(panel, font) {
+  for (const width of [320, 360, 400, 402, 416, 435, 436, 440, 480, 511, 530, 531, 540, 600]) {
+    await panel.setViewportSize({width, height: 900})
+    expect(await panel.evaluate(headerFits), `${width} px with the ${font} font`).toBe(true)
+  }
+}
+
+/** Check the header with the default font and with a wide font, because the text width depends on the computer. */
 async function headerWidths({extension}) {
   const panel = await extension.openPanel()
-  for (const width of [320, 360, 400, 402, 415, 416, 420, 460, 500, 510, 511, 600]) {
-    await panel.setViewportSize({width, height: 900})
-    expect(await panel.evaluate(headerFits), `${width} px`).toBe(true)
-  }
+  await expectHeaderFits(panel, 'default')
+  await panel.addStyleTag({content: '.app-header * { font-family: "DejaVu Sans", Verdana, sans-serif !important; }'})
+  await expectHeaderFits(panel, 'wide')
 }
 test('keeps every header button visible at each panel width', headerWidths)
