@@ -89,8 +89,14 @@
               <button id="headers-tab" type="button" role="tab" aria-selected="false" aria-controls="headers-panel" tabindex="-1">Headers <span id="headers-count" class="count" hidden>0</span></button>
               <button id="body-tab" type="button" role="tab" aria-selected="false" aria-controls="body-panel" tabindex="-1">Body</button>
               <button id="auth-tab" type="button" role="tab" aria-selected="false" aria-controls="auth-panel" tabindex="-1">Authorization</button>
-              <button id="protocol-tab" type="button" role="tab" aria-selected="false" aria-controls="protocol-panel" tabindex="-1">Settings <span id="settings-count" class="count" hidden>0</span></button>
-              <button id="docs-tab" type="button" role="tab" aria-selected="false" aria-controls="docs-panel" tabindex="-1">Docs</button>
+              <button id="docs-tab" type="button" role="tab" aria-selected="false" aria-controls="docs-panel" tabindex="-1" title="Docs">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5" /></svg>
+                <span class="sr-only">Docs</span>
+              </button>
+              <button id="protocol-tab" type="button" role="tab" aria-selected="false" aria-controls="protocol-panel" tabindex="-1" title="Request settings">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="3" /><circle cx="8" cy="17" r="3" /></svg>
+                <span class="sr-only">Settings</span> <span id="settings-count" class="count" hidden>0</span>
+              </button>
             </div>
 
             <div class="request-panels">

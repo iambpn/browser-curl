@@ -18,7 +18,7 @@ A collection holds named requests, and it can contain nested folders. Collection
 
 ## Descriptions and examples
 
-- **Requests:** Open the **Docs** tab to edit the request description.
+- **Requests:** Select the document icon at the right end of the tabs to open the **Docs** tab. There you can edit the request description.
 - **Parameters, headers, and form fields:** Enter the text in the **Description** column. The field grows to show the full text while you edit it.
 - **Collections and folders:** In **Collections**, select **⋯ → Description** on a collection or folder.
 - **Examples:** An example is a saved copy of a response. After you send a request, open the **Docs** tab, enter an example name, and select **Save response**. To delete an example, select its trash can icon.

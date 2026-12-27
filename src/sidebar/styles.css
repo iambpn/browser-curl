@@ -2013,6 +2013,7 @@ kbd {
 }
 
 .request-tabs #docs-tab { margin-left: auto; }
+:is(#docs-tab, #protocol-tab) svg { display: inline-block; vertical-align: middle; }
 
 .env-help {
   font-size: 11px;

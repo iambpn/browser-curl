@@ -33,7 +33,7 @@ Enter an API key in this tab, not in the **Headers** tab. browsercurl then does 
 
 ### Request settings
 
-Open the **Settings** tab to change how one request is sent:
+Select the sliders icon at the right end of the tabs to open the **Settings** tab. There you can change how one request is sent:
 
 - **Follow redirects:** Turn this off to stop at a redirect and see its status and target address.
 - **Maximum redirects:** Set how many redirects to follow before the request stops with a message. The default is 20.
