@@ -15,11 +15,11 @@ A request stops after 30 seconds. browsercurl does not use the cookies of your b
 
 In the **Body** tab, choose one of these formats:
 
-- **JSON** or **Text:** Enter the body in the editor.
+- **JSON** or **Text:** Enter the body in the editor. The editor shows JSON in colors, up to 30,000 characters.
 - **URL-encoded:** Add a row for each form field.
-- **Form-data:** Add a row for each form field. Set a row to **File** to upload one or more files.
+- **Form-data:** Add a row for each form field. To upload one or more files, select **File** in the **Type** column.
 
-GET and HEAD requests do not send a body.
+GET and HEAD requests do not send a body, so the **Body** tab hides the editor for these methods. Your body returns when you select another method.
 A Content-Type in the **Headers** tab overrides the default value for each format except **Form-data**. For **Form-data**, browsercurl always sets the Content-Type.
 
 browsercurl remembers only the names of the selected files. When you reopen a request, select the files again before you send it.
@@ -81,7 +81,7 @@ Requests keep running after the panel closes. Reopen the panel to view the resul
 
 ## Response viewer
 
-Inspect status, headers, size, and duration. Switch between raw text and formatted JSON, then copy the result. You can resize the response area.
+Inspect status, headers, size, and duration. Switch between raw text and formatted JSON, then copy the result. JSON has colors, except for text longer than 200,000 characters. You can resize the response area.
 **Final URL** shows the address that sent the response, after all redirects. The browser hides the `Set-Cookie` header, so the **Headers** tab does not show it.
 
 ### Request tab

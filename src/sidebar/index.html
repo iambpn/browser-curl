@@ -89,8 +89,8 @@
               <button id="headers-tab" type="button" role="tab" aria-selected="false" aria-controls="headers-panel" tabindex="-1">Headers <span id="headers-count" class="count" hidden>0</span></button>
               <button id="body-tab" type="button" role="tab" aria-selected="false" aria-controls="body-panel" tabindex="-1">Body</button>
               <button id="auth-tab" type="button" role="tab" aria-selected="false" aria-controls="auth-panel" tabindex="-1">Authorization</button>
-              <button id="docs-tab" type="button" role="tab" aria-selected="false" aria-controls="docs-panel" tabindex="-1">Docs</button>
               <button id="protocol-tab" type="button" role="tab" aria-selected="false" aria-controls="protocol-panel" tabindex="-1">Settings <span id="settings-count" class="count" hidden>0</span></button>
+              <button id="docs-tab" type="button" role="tab" aria-selected="false" aria-controls="docs-panel" tabindex="-1">Docs</button>
             </div>
 
             <div class="request-panels">
@@ -102,7 +102,7 @@
                 <div id="examples"></div>
                 <div class="example-actions">
                   <input id="example-name" aria-label="Example name" class="auth-input" placeholder="Example name" />
-                  <button id="save-example" type="button" class="text-button" disabled>Save response</button>
+                  <button id="save-example" type="button" class="history-button" disabled>Save response</button>
                 </div>
                 <p class="help-text" id="example-help">Save complete text responses with their headers. Check for sensitive data before exporting. Save the request to keep changes in the collection.</p>
               </section>
@@ -174,26 +174,26 @@
               </section>
               <section id="params-panel" role="tabpanel" aria-labelledby="params-tab">
                 <div class="panel-heading"><h2>Query parameters</h2><button class="text-button add-button" type="button" data-add="params">+ Add</button></div>
-                <div class="entry-table"><div class="entry-heading" aria-hidden="true"><span></span><span>KEY</span><span>VALUE</span><span></span></div><div id="params-rows"></div></div>
+                <div class="entry-table"><div class="entry-heading" aria-hidden="true"><span></span><span>KEY</span><span>VALUE</span><span>DESCRIPTION</span><span></span></div><div id="params-rows"></div></div>
                 <p class="help-text">Parameters are added to your request URL.</p>
               </section>
               <section id="headers-panel" role="tabpanel" aria-labelledby="headers-tab" hidden>
                 <div class="panel-heading"><h2>Request headers</h2><button class="text-button add-button" type="button" data-add="headers">+ Add</button></div>
-                <div class="entry-table"><div class="entry-heading" aria-hidden="true"><span></span><span>KEY</span><span>VALUE</span><span></span></div><div id="headers-rows"></div></div>
+                <div class="entry-table"><div class="entry-heading" aria-hidden="true"><span></span><span>KEY</span><span>VALUE</span><span>DESCRIPTION</span><span></span></div><div id="headers-rows"></div></div>
                 <p class="help-text">Cookie, Origin, Referer, and User-Agent are sent as you enter them. The browser sets Host, Content-Length, and Connection.</p>
               </section>
               <section id="body-panel" role="tabpanel" aria-labelledby="body-tab" hidden>
                 <div class="panel-heading"><h2>Request body</h2><select id="body-type" class="compact-select" aria-label="Body format"><option value="json">JSON</option><option value="text">Text</option><option value="urlencoded">URL-encoded</option><option value="formdata">Form-data</option></select></div>
-                <p id="body-note" class="body-note" role="status">GET requests do not send a body. Select POST, PUT, PATCH, DELETE, or OPTIONS to enable the editor.</p>
+                <p id="body-note" class="body-note" role="status">GET requests do not send a body. Select POST, PUT, PATCH, DELETE, or OPTIONS to edit the body.</p>
                 <fieldset id="form-fields" hidden>
                   <div class="entry-table">
-                    <div class="entry-heading"><span></span><span>KEY</span><span>VALUE</span><span></span></div>
+                    <div class="entry-heading"><span></span><span>KEY</span><span class="field-type">TYPE</span><span>VALUE</span><span>DESCRIPTION</span><span></span></div>
                     <div id="fields-rows"></div>
                   </div>
                   <button class="text-button add-button" type="button" data-add="fields">+ Add field</button>
                 </fieldset>
-                <textarea id="request-body" aria-label="Request body" aria-describedby="body-note body-content-type" placeholder="GET requests do not send a body." spellcheck="false" disabled></textarea>
-                <p id="body-content-type" class="help-text">Default Content-Type: application/json. A Content-Type in the Headers tab overrides this value.</p>
+                <div id="json-editor" class="json-editor" hidden><textarea id="request-body" aria-label="Request body" aria-describedby="body-note body-content-type" spellcheck="false" disabled></textarea></div>
+                <p id="body-content-type" class="help-text" hidden>Default Content-Type: application/json. A Content-Type in the Headers tab overrides this value.</p>
               </section>
               <section id="auth-panel" role="tabpanel" aria-labelledby="auth-tab" hidden>
                 <div class="panel-heading"><h2>Authorization</h2></div>
@@ -303,6 +303,15 @@
         <button id="new-collection" class="history-button" type="button">New collection</button>
         <button id="import-collection" class="history-button" type="button">Import</button>
         <input id="collection-file" type="file" accept=".json" aria-label="Postman Collection file" hidden />
+        <div class="collections-search">
+          <input id="collection-search" class="auth-input" type="search" placeholder="Search by name or URL" aria-label="Search collections, folders, and requests" autocomplete="off" spellcheck="false" />
+          <button id="expand-collections" class="env-icon-button" type="button" aria-label="Expand all" title="Expand all">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 9l5-5 5 5M7 15l5 5 5-5" /></svg>
+          </button>
+          <button id="collapse-collections" class="env-icon-button" type="button" aria-label="Collapse all" title="Collapse all">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 4l5 5 5-5M7 20l5-5 5 5" /></svg>
+          </button>
+        </div>
       </div>
       <form id="collection-item-form" class="collection-item-form" hidden>
         <label id="collection-item-label" class="field-label" for="collection-item-name">Collection name</label>
@@ -324,7 +333,7 @@
         </div>
       </div>
       <div id="collection-unsaved-warning" class="collection-unsaved-warning" role="alert" hidden>
-        <p>You have unsaved changes. Discard them and load the selected request?</p>
+        <p id="collection-unsaved-message"></p>
         <div class="save-as-actions">
           <button id="cancel-collection-load" class="text-button" type="button">Cancel</button>
           <button id="discard-collection-changes" class="history-button" type="button">Discard changes</button>
@@ -352,6 +361,23 @@
           <button id="env-close" class="text-button" type="button">Back to collections</button>
         </div>
         <p class="help-text">Base lists the names your requests need. Forks keep values on this device. Double-click a fork tab to rename it.</p>
+        <details id="env-help" class="env-help">
+          <summary>How environments work</summary>
+          <dl>
+            <dt>Base</dt>
+            <dd>The list of variable names. Base has no values. When you add a name, every fork gets it with an empty value.</dd>
+            <dt>Fork</dt>
+            <dd>A named set of values, such as <code>local</code> or <code>staging</code>. The fork icon creates one from the open tab. A fork of another fork copies its values.</dd>
+            <dt>Use a variable</dt>
+            <dd>Write <code>{{name}}</code> in the URL, parameters, headers, body, or authorization of a request.</dd>
+            <dt>Choose a fork</dt>
+            <dd>Open a request from the collection. Then choose the fork in the list above the URL. The choice applies to the whole collection.</dd>
+            <dt>Which value is used</dt>
+            <dd>The request comes first, then its folders from inner to outer, then the collection. An empty value is skipped. If no level has a value, the request is not sent.</dd>
+            <dt>Privacy</dt>
+            <dd>Values stay on this device as plain text. A Postman export contains only the names from Base.</dd>
+          </dl>
+        </details>
         <p id="env-inherited" class="env-inherited" hidden></p>
         <div class="env-tab-bar">
           <div id="env-tabs" class="env-tabs" role="tablist" aria-label="Environments"></div>
@@ -416,14 +442,14 @@
       </form>
     </dialog>
     <template id="upload-template">
-      <div class="upload-options">
-        <select aria-label="Field type" class="compact-select"><option value="text">Text</option><option value="file">File</option></select>
-        <input type="file" aria-label="Select files" multiple hidden />
-        <span class="help-text"></span>
+      <select aria-label="Field type" class="field-type"><option value="text">Text</option><option value="file">File</option></select>
+      <div class="field-files" hidden>
+        <input type="file" aria-label="Select files" multiple />
+        <span></span>
       </div>
     </template>
     <template id="unapplied-setting-template"><li class="setting-row"><div><code></code><p class="help-text"></p></div><span class="setting-badge">not applied</span></li></template>
-    <template id="entry-template"><div class="entry-row"><input type="checkbox" data-field="enabled" checked /><input type="text" data-field="key" placeholder="Key" spellcheck="false" autocomplete="off" /><input type="text" data-field="value" placeholder="Value" spellcheck="false" autocomplete="off" /><button type="button" data-remove class="remove-button" title="Remove row">×</button><details class="row-notes"><summary>Description</summary><textarea rows="2" class="auth-input"></textarea></details></div></template>
+    <template id="entry-template"><div class="entry-row"><input type="checkbox" data-field="enabled" checked /><input type="text" data-field="key" placeholder="Key" spellcheck="false" autocomplete="off" /><input type="text" data-field="value" placeholder="Value" spellcheck="false" autocomplete="off" /><textarea data-field="description" rows="1" placeholder="Description"></textarea><button type="button" data-remove class="remove-button" title="Remove row">×</button></div></template>
     <script type="module" src="./scripts.ts"></script>
   </body>
 </html>

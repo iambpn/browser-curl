@@ -1,10 +1,8 @@
 /** Save and reopen complete editor snapshots through the installed extension and real local storage. */
 import {appendFile, writeFile} from 'node:fs/promises'
 import {test, expect} from './fixtures.mjs'
-import {
-  addEntry, click, echoedRequest, expectHidden, expectText, expectValue, expectVisible,
-  fill, savedWorkspaceWith, send, storedCollections, storedHistory, storedWorkspace
-} from './panel-helpers.mjs'
+import {addEntry, click, echoedRequest, expectHidden, expectText, expectValue, expectVisible,
+  fill, savedWorkspaceWith, send, storedCollections, storedHistory, storedWorkspace, openCollections} from './panel-helpers.mjs'
 
 /** Capture actual sidebar states and identify their videos only during an evidence run. */
 async function captureEvidence(panel, name) {
@@ -30,7 +28,7 @@ async function saveAs(panel, name, collectionName) {
 /** Persist two requests, restart Chromium, and send a restored snapshot without changing its editor values. */
 async function saveAndReopen({extension, api}) {
   let panel = await extension.openPanel()
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await expectText(panel, '#collections-empty', 'No collections yet. Use New collection or Import above, or Save as to save a request in a collection.')
   await captureEvidence(panel, 'collections-empty')
   await panel.keyboard.press('Escape')
@@ -73,7 +71,7 @@ async function saveAndReopen({extension, api}) {
   expect(saved.collections[0].requests).toHaveLength(1)
   expect(saved.collections[0].requests[0].editor).toEqual(original.draft.editor)
   expect(await panel.evaluate(storedHistory)).toEqual([])
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await expectText(panel, '[data-collection-name]', 'Widget API')
   await expectText(panel, '[data-collection-method]', 'POST')
   await expectText(panel, '[data-collection-request-name]', 'Create widget')
@@ -85,7 +83,7 @@ async function saveAndReopen({extension, api}) {
   await click(panel, '#clear-request')
   await fill(panel, '#request-url', `${api.origin}/echo?second=yes`)
   await saveAs(panel, 'List widgets')
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await expect(panel.locator('[data-collection-name]')).toHaveCount(1)
   await expect(panel.locator('[data-open-collection-request]')).toHaveCount(2)
   await expect(panel.locator('[data-collection-method]')).toHaveText(['POST', 'GET'])
@@ -98,7 +96,7 @@ async function saveAndReopen({extension, api}) {
   }
   await extension.restart()
   panel = await extension.openPanel()
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await panel.locator('[data-open-collection-request]').first().click()
   await expectHidden(panel, '#collections-dialog')
   await expectValue(panel, '#request-method', 'POST')
@@ -152,14 +150,14 @@ test('saves requests into new and existing collections and restores every editor
 async function changesAcrossPanels({extension, api}) {
   const first = await extension.openPanel()
   const second = await extension.openPanel()
-  await click(second, '#show-collections')
+  await openCollections(second)
   await expectVisible(second, '#collections-empty')
   await fill(first, '#request-url', `${api.origin}/echo?first=yes`)
   await saveAs(first, 'First request', 'Shared collection')
   await expectText(second, '[data-collection-name]', 'Shared collection')
   await expectText(second, '[data-collection-request-name]', 'First request')
   await click(second, '#close-collections')
-  await click(first, '#show-collections')
+  await openCollections(first)
   await fill(second, '#request-url', `${api.origin}/echo?second=yes`)
   await second.locator('#request-method').selectOption('PATCH')
   await click(second, '#body-tab')
@@ -175,7 +173,7 @@ async function changesAcrossPanels({extension, api}) {
   await expectValue(first, '#request-body', 'plain text body')
   await first.emulateMedia({colorScheme: 'dark'})
   await first.setViewportSize({width: 280, height: 820})
-  await click(first, '#show-collections')
+  await openCollections(first)
   const dialog = first.locator('#collections-dialog')
   expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
   await first.screenshot({path: '.playwright/results/collections-dark-narrow.png'})
@@ -235,7 +233,7 @@ for (const destination of ['existing', 'new']) {
       expect(requests.find(({editor}) => editor.name === name).editor.url).toBe(`${api.origin}/echo?panel=${index}`)
     }
     for (const panel of panels) {
-      await click(panel, '#show-collections')
+      await openCollections(panel)
       await expect(panel.locator('[data-collection-name]')).toHaveCount(saved.index.length)
       await expect(panel.locator('[data-collection-request-name]')).toHaveCount(3)
     }
@@ -318,7 +316,7 @@ for (const outcome of ['accepted', 'rejected']) {
     expect(saved.collections.flatMap(({requests}) => requests).map(({editor}) => editor.name).sort())
       .toEqual(['Other request', 'Pending request', 'Seed request'])
     if (outcome === 'rejected') {
-      await click(first, '#show-collections')
+      await openCollections(first)
       await expect(first.locator('[data-collection-request-name]')).toHaveText(['Seed request', 'Pending request', 'Other request'])
       await captureEvidence(first, 'collections-after-save-retry')
     }

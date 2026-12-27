@@ -3,8 +3,8 @@ import {readFile} from 'node:fs/promises'
 import {test, expect} from './fixtures.mjs'
 import {TestHttpServer} from './http-server.mjs'
 import {
-  addEntry, click, echoedRequest, expectHidden, expectText, expectValue, expectVisible, fill, savedWorkspaceWith, send,
-  storedCollections, storedHistory, storedWorkspace
+  addEntry, click, echoedRequest, expectHidden, expectText, expectValue, expectVisible, fill, openCollections, rowAction,
+  savedWorkspaceWith, send, storedCollections, storedHistory, storedWorkspace
 } from './panel-helpers.mjs'
 
 const schema = 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'
@@ -39,7 +39,7 @@ function takeRequests(api) {
 
 /** Import a collection file through the real file chooser. */
 async function importCollection(panel, source) {
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   const ready = panel.waitForEvent('filechooser')
   await click(panel, '#import-collection')
   const chooser = await ready
@@ -49,8 +49,8 @@ async function importCollection(panel, source) {
 
 /** Export the only collection through the real download and return its data. */
 async function exportCollection(panel) {
-  await click(panel, '#show-collections')
-  await panel.getByRole('button', {name: 'Export', exact: true}).first().click()
+  await openCollections(panel)
+  await rowAction(panel.locator('.collection-row').first(), 'Export')
   const ready = panel.waitForEvent('download')
   await click(panel, '#confirm-collection-export')
   const download = await ready
@@ -189,7 +189,7 @@ async function repeatedUpload({extension, api}) {
   await click(panel, '#body-tab')
   await panel.locator('#body-type').selectOption('formdata')
   await panel.locator('#fields-rows [data-field="key"]').fill('attachment')
-  await panel.locator('#fields-rows .upload-options select').selectOption('file')
+  await panel.locator('#fields-rows select.field-type').selectOption('file')
   const bytes = Buffer.alloc(5 * 1024 * 1024, Buffer.from([0, 255, 13, 10, 195]))
   await panel.locator('#fields-rows input[type=file]').setInputFiles({name: 'a.bin', mimeType: 'application/octet-stream', buffer: bytes})
   await choose(panel, '#keep-method', 'true')
@@ -345,12 +345,12 @@ async function persistence({extension, api}) {
   await expectValue(panel, '#follow-redirects', '')
   await expectValue(panel, '#max-redirects', '')
   await expectHidden(panel, '#settings-count')
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await click(panel, '[data-open-collection-request]')
   await expectHidden(panel, '#collections-dialog')
   await expectValue(panel, '#max-redirects', '7')
   await choose(panel, '#follow-redirects', '')
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await click(panel, '[data-open-collection-request]')
   await expectVisible(panel, '#collection-unsaved-warning')
   await click(panel, '#discard-collection-changes')

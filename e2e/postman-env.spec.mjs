@@ -1,7 +1,7 @@
 /** Postman envs arrive ready to send and leave the device as names only. */
 import {appendFile, readFile, writeFile} from 'node:fs/promises'
 import {test, expect} from './fixtures.mjs'
-import {click, fill, forkBase, send, echoedRequest, storedCollections} from './panel-helpers.mjs'
+import {click, fill, forkBase, send, echoedRequest, storedCollections, openCollections, rowAction} from './panel-helpers.mjs'
 
 const schema = 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'
 
@@ -12,7 +12,7 @@ async function capture(panel, name) {
 }
 
 async function importFile(panel, source) {
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   const ready = panel.waitForEvent('filechooser')
   await click(panel, '#import-collection')
   await (await ready).setFiles({name: 'envs.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(source))})
@@ -35,7 +35,7 @@ function source(origin) {
 
 async function openEnv(panel, name) {
   const level = panel.locator('.collection-row').filter({has: panel.locator('[data-item-name]', {hasText: name})})
-  await level.getByRole('button', {name: 'Environments', exact: true}).click()
+  await rowAction(level, 'Environments')
   await expect(panel.locator('#env-editor')).toBeVisible()
 }
 
@@ -97,7 +97,7 @@ test('export downloads base names with empty values at each level and omits fork
   await capture(panel, 'postman-env-local-values-before-export')
   await click(panel, '#env-close')
   const before = await panel.evaluate(storedCollections)
-  await panel.locator('.collection-row').filter({has: panel.locator('[data-collection-name]')}).getByRole('button', {name: 'Export', exact: true}).click()
+  await rowAction(panel.locator('.collection-row').filter({has: panel.locator('[data-collection-name]')}), 'Export')
   await expect(panel.locator('#collection-export-warning')).toContainText('excludes environment values')
   await expect(panel.locator('#collection-export-warning')).toContainText('Credentials entered directly in request fields are included.')
   await capture(panel, 'postman-env-export-credential-note')
