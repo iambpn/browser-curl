@@ -10,6 +10,10 @@
   --muted: #85868b;
   --accent: #ed683e;
   --text: #30333a;
+  --json-key: #2f5fa8;
+  --json-string: #2b7a55;
+  --json-number: #a3541a;
+  --json-literal: #8a4a9e;
 }
 
 .env-suggestions {
@@ -76,7 +80,7 @@
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--surface);
-  padding: 3px 5px;
+  padding-block: 3px;
   font-size: 11px;
 }
 
@@ -387,6 +391,26 @@ select {
   color-scheme: inherit;
 }
 
+/* Dropdowns draw their own arrow, because browsers ignore the padding for the native one. --select-inset is the space on both sides. */
+select:not([size]) {
+  --select-inset: 10px;
+  appearance: none;
+  padding-inline: var(--select-inset) calc(var(--select-inset) + 15px);
+  text-overflow: ellipsis;
+  background-image:
+    linear-gradient(45deg, transparent 38%, currentColor 44% 56%, transparent 62%),
+    linear-gradient(-45deg, transparent 38%, currentColor 44% 56%, transparent 62%);
+  background-position:
+    right calc(var(--select-inset) + 4px) center,
+    right var(--select-inset) center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+select.compact-select, select.env-picker {
+  --select-inset: 8px;
+}
+
 select option {
   color: var(--text);
   background: var(--surface);
@@ -454,7 +478,7 @@ h1, h2, h3, p {
   font-size: 11px;
 }
 
-.history-button:hover {
+.history-button:hover:not(:disabled) {
   color: var(--accent);
 }
 
@@ -654,6 +678,10 @@ main {
   border-bottom: 0;
 }
 
+.history-item:hover {
+  background: var(--canvas);
+}
+
 .history-open {
   display: flex;
   flex-direction: column;
@@ -663,10 +691,6 @@ main {
   padding: 15px 18px;
   background: transparent;
   text-align: left;
-}
-
-.history-open:hover {
-  background: var(--canvas);
 }
 
 .history-item-heading {
@@ -729,7 +753,11 @@ main {
 
 .history-delete:hover {
   color: #cc5757;
-  background: var(--canvas);
+}
+
+/* Keep the top edge in place, so the search field stays still while the list gets shorter. */
+#collections-dialog {
+  margin-top: 10dvh;
 }
 
 .collections-toolbar,
@@ -740,7 +768,23 @@ main {
 
 .collections-toolbar {
   display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
   gap: 8px;
+}
+
+.collections-search {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  gap: 2px;
+}
+
+.collections-search .auth-input {
+  flex: 1;
+  min-width: 0;
+  margin-right: 4px;
+  padding: 7px 9px;
 }
 
 #collection-import-notice {
@@ -764,7 +808,7 @@ main {
   align-items: center;
   gap: 8px;
   /* Keep room for names and actions at every depth; the containing list scrolls. */
-  min-width: calc(320px + var(--collection-depth) * 18px);
+  min-width: calc(260px + var(--collection-depth) * 18px);
   padding-left: calc(12px + var(--collection-depth) * 18px);
   padding-right: 12px;
   border-bottom: 1px solid var(--line);
@@ -804,9 +848,49 @@ main {
   margin: 6px 0;
 }
 
-.collection-action {
-  font-size: 10px;
+.collection-row .env-icon-button {
   flex-shrink: 0;
+  width: 26px;
+}
+
+/* Draw the three dots of the menu button larger than the lines of the other icons. */
+.collection-more svg {
+  stroke-width: 3.5;
+}
+
+/* The width and the entry height match MENU_WIDTH and MENU_ITEM_HEIGHT in CollectionMenu.ts. */
+.collection-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: 150px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 8px 24px #00000030;
+}
+
+.collection-menu button {
+  display: block;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 4px;
+  background: transparent;
+  font-size: 11px;
+  text-align: left;
+}
+
+.collection-menu button:is(:hover, :focus-visible) {
+  background: var(--canvas);
+  color: var(--accent);
+}
+
+.collection-menu .is-destructive,
+.collection-menu .is-destructive:is(:hover, :focus-visible) {
+  color: #cf5656;
 }
 
 .save-as-form {
@@ -956,9 +1040,9 @@ h1 span {
 }
 
 #request-method {
+  --select-inset: 12px;
   min-width: 82px;
   min-height: 43px;
-  padding: 0 10px;
   border-radius: 7px;
   font-size: 11px;
   font-weight: 750;
@@ -1193,7 +1277,7 @@ h2 {
 
 .entry-heading, .entry-row {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr) 25px;
+  grid-template-columns: 28px repeat(3, minmax(0, 1fr)) 25px;
   align-items: center;
 }
 
@@ -1223,7 +1307,7 @@ h2 {
   cursor: pointer;
 }
 
-.entry-row :is(input[type='text'], textarea[data-field='value']) {
+.entry-row :is(input[type='text'], textarea) {
   width: 100%;
   min-height: 34px;
   border: 0;
@@ -1234,7 +1318,7 @@ h2 {
   font-size: 10px;
 }
 
-.entry-row :is(input[type='text'], textarea[data-field='value']):focus,
+.entry-row :is(input[type='text'], textarea, select):focus,
 .entry-row .remove-button:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
@@ -1263,29 +1347,61 @@ h2 {
   color: var(--muted);
 }
 
+.json-editor {
+  position: relative;
+}
+
+/* The position keeps the field above the colors, so the field always gets clicks. */
 #request-body {
+  position: relative;
+  display: block;
   width: 100%;
   min-height: 150px;
   resize: vertical;
   border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--canvas);
+}
+
+/* The field and the colored text behind it must wrap at the same places. */
+#request-body, .json-colors pre {
+  margin: 0;
   padding: 12px;
   font: 11px/1.8 ui-monospace, SFMono-Regular, Consolas, monospace;
+  letter-spacing: normal;
   tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
 }
+
+.json-colors {
+  position: absolute;
+  inset: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--canvas);
+}
+
+#request-body.has-json-colors {
+  color: transparent;
+  caret-color: var(--text);
+  background: transparent;
+}
+
+#request-body.has-json-colors::selection {
+  color: transparent;
+  background: rgb(237 104 62 / 28%);
+}
+
+.json-key { color: var(--json-key); }
+.json-string { color: var(--json-string); }
+.json-number { color: var(--json-number); }
+.json-literal { color: var(--json-literal); }
+.json-variable { color: var(--accent); }
 
 #request-body:focus {
   border-color: var(--accent);
-}
-
-#request-body:disabled {
-  opacity: 1;
-  color: var(--muted);
-  background: var(--canvas);
-  border-style: dashed;
-  cursor: not-allowed;
-  resize: none;
 }
 
 .body-note {
@@ -1303,7 +1419,7 @@ h2 {
   font-size: 10px;
   border: 1px solid var(--line);
   border-radius: 4px;
-  padding: 4px;
+  padding-block: 4px;
   background: var(--canvas);
 }
 
@@ -1664,6 +1780,10 @@ kbd {
     --line: #333437;
     --muted: #93949b;
     --text: #dededb;
+    --json-key: #8ab4f0;
+    --json-string: #8fcfa9;
+    --json-number: #e8b07a;
+    --json-literal: #cf9fe0;
   }
 
   .url-bar:not(:focus-within) {
@@ -1711,25 +1831,76 @@ kbd {
 }
 
 #form-fields .add-button { margin-top: 8px; }
-.upload-options, .row-notes {
-  grid-column: 2 / -1;
-  padding: 0 8px 6px;
+
+/* Only form-data has field types and files. */
+#form-fields:not(.multipart) :is(.field-type, .field-files) { display: none; }
+.multipart :is(.entry-heading, .entry-row) {
+  grid-template-columns: 28px minmax(0, 1fr) 58px repeat(2, minmax(0, 1fr)) 25px;
+}
+
+.entry-row select {
+  --select-inset: 8px;
+  width: 100%;
+  min-height: 34px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  background-color: transparent;
   font-size: 10px;
+}
+
+.field-files {
+  min-width: 0;
+  padding: 5px 8px;
+  border-left: 1px solid var(--line);
+  font-size: 10px;
+  line-height: 1.5;
   color: var(--muted);
 }
 
-.row-notes summary, #examples summary { cursor: pointer; }
-.row-notes textarea { margin-top: 6px; }
-.upload-options { display: none; }
-.multipart .upload-options {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  flex-wrap: wrap;
+/* The button fills the input, because the text next to it does not fit in the cell. */
+.field-files input {
+  display: block;
+  width: 100%;
+  overflow: hidden;
 }
-.upload-options input { max-width: 100%; min-width: 0; }
-.upload-options span { margin: 0; overflow-wrap: anywhere; }
-.entry-row .remove-button { grid-column: 4; }
+
+.field-files input::file-selector-button {
+  width: 100%;
+  margin: 0;
+  padding: 3px 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: inherit;
+  color: var(--text);
+  background: var(--canvas);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.field-files span { overflow-wrap: anywhere; }
+
+/* The first height is the smallest one, and only the height can change. */
+#description, #item-description {
+  display: block;
+  min-height: calc(3lh + 22px);
+  resize: vertical;
+}
+
+.example { position: relative; }
+.example .history-delete {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+}
+#examples summary {
+  margin-right: 28px;
+  cursor: pointer;
+}
 #form-fields:not(.multipart) [data-field="value"][hidden] { display: block !important; }
 #docs-panel .panel-heading { margin-top: 12px; }
 #docs-panel .panel-heading:first-child { margin-top: 0; }
@@ -1742,14 +1913,47 @@ kbd {
   overflow-wrap: anywhere;
 }
 #examples pre {
+  margin-bottom: 0;
   white-space: pre-wrap;
   max-height: 230px;
   overflow: auto;
   background: var(--canvas);
   padding: 10px;
 }
-.example-actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.example-actions { display: flex; align-items: stretch; gap: 10px; margin-top: 12px; }
 .example-actions button { flex-shrink: 0; }
 .example-actions button:disabled { opacity: .55; cursor: default; }
 
+/* Every cell fills the row, so the column lines stay whole in a tall row. */
+.entry-row > :is(input[type='text'], textarea, select, .field-files) { align-self: stretch; }
+.entry-row textarea { line-height: 18px; align-content: center; }
 #fields-rows textarea[data-field='value'] { resize: vertical; min-width: 0; }
+
+/* Show one line in the table. The focused field grows to show the full description. */
+.entry-row textarea[data-field='description'] {
+  display: block;
+  resize: none;
+  overflow: hidden;
+  color: var(--muted);
+  white-space: pre;
+}
+
+.entry-row textarea[data-field='description']:focus {
+  field-sizing: content;
+  max-height: 120px;
+  overflow-y: auto;
+  color: var(--text);
+  white-space: pre-wrap;
+}
+
+.request-tabs #docs-tab { margin-left: auto; }
+
+.env-help {
+  font-size: 11px;
+  line-height: 1.6;
+}
+.env-help summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.env-help dl { margin: 8px 0 0; }
+.env-help dt { font-weight: 600; }
+.env-help dd { margin: 0 0 8px; color: var(--muted); }
+.env-help code { font-size: 10px; color: var(--text); }

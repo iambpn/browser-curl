@@ -1,7 +1,7 @@
 /** Verify imported forms at the browser, network, history and collection boundaries. */
 import {readFile, truncate, writeFile} from 'node:fs/promises'
 import {test, expect} from './fixtures.mjs'
-import {click, expectHidden, expectText, expectValue, fill, savedWorkspaceWith, send, storedCollections} from './panel-helpers.mjs'
+import {click, expectHidden, expectText, expectValue, fill, savedWorkspaceWith, send, storedCollections, openCollections, rowAction} from './panel-helpers.mjs'
 
 const schema = 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'
 const fileRow = {type: 'file', key: 'attachment', src: '/private/old.bin'}
@@ -23,7 +23,7 @@ async function openForm({extension, api}, mode, rows, path = '/upload') {
   const body = {mode, [mode]: rows}
   const request = {method: 'POST', url: api.origin + path, body}
   const item = [{name: 'Submit', request, response: [example]}]
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await importFile(panel, {info: {schema, name: 'Forms'}, item})
   await click(panel, '[data-open-collection-request]')
   await click(panel, '#body-tab')
@@ -67,6 +67,60 @@ for (const [label, bytes] of [
     expect(actual.equals(bytes)).toBe(true)
   })
 }
+
+test('places the field type after the key and swaps the value for a file picker', async ({extension, api}) => {
+  const panel = await openForm({extension, api}, 'formdata', [textRow])
+  await expect(panel.locator('#form-fields .entry-heading span:not(:empty)')).toHaveText(['KEY', 'TYPE', 'VALUE', 'DESCRIPTION'])
+  const row = panel.locator('#fields-rows .entry-row')
+  const type = row.getByRole('combobox', {name: 'Field type'})
+  const value = row.locator('[data-field=value]')
+  const key = await row.locator('[data-field=key]').boundingBox()
+  const typeCell = await type.boundingBox()
+  const valueCell = await value.boundingBox()
+  expect(typeCell.x).toBeGreaterThanOrEqual(key.x + key.width - 1)
+  expect(valueCell.x).toBeGreaterThanOrEqual(typeCell.x + typeCell.width - 1)
+  expect(Math.abs(typeCell.y - key.y)).toBeLessThan(1)
+  await type.selectOption('file')
+  await expect(value).toBeHidden()
+  await row.locator('input[type=file]').setInputFiles([upload('a.bin', Buffer.from('a')), upload('b.bin', Buffer.from('b'))])
+  await expect(row.locator('.field-files')).toContainText('a.bin, b.bin')
+  await type.selectOption('text')
+  await expect(value).toHaveValue('Draft')
+  await expect(row.locator('.field-files')).toBeHidden()
+  await panel.locator('#body-type').selectOption('urlencoded')
+  await expect(type).toBeHidden()
+  await expect(value).toBeVisible()
+})
+
+test('hides every body editor for GET and HEAD and restores the drafts', async ({extension, api}) => {
+  const panel = await openForm({extension, api}, 'formdata', [textRow])
+  const form = panel.locator('#form-fields')
+  const editor = panel.locator('#json-editor')
+  const hint = panel.locator('#body-content-type')
+  const method = panel.locator('#request-method')
+  const format = panel.locator('#body-type')
+  for (const name of ['GET', 'HEAD']) {
+    await method.selectOption(name)
+    for (const type of ['json', 'text', 'urlencoded', 'formdata']) {
+      await format.selectOption(type)
+      await expect(form).toBeHidden()
+      await expect(editor).toBeHidden()
+      await expect(hint).toBeHidden()
+      await expect(panel.locator('#body-note')).toContainText(`${name} requests do not send a body.`)
+    }
+  }
+  await method.selectOption('POST')
+  await expect(panel.locator('#body-note')).toBeHidden()
+  await expect(hint).toBeVisible()
+  await expectValue(panel, '#fields-rows [data-field=value]', 'Draft')
+  await format.selectOption('json')
+  await fill(panel, '#request-body', '{"draft": true}')
+  await method.selectOption('GET')
+  await expect(editor).toBeHidden()
+  await method.selectOption('PUT')
+  await expect(editor).toBeVisible()
+  await expectValue(panel, '#request-body', '{"draft": true}')
+})
 
 test('keeps file order across repeated keys and ignores disabled file fields', async ({extension, api}) => {
   const rows = [{...fileRow, disabled: true}, textRow, fileRow, fileRow]
@@ -185,8 +239,8 @@ test('retains exact live status, body and headers through a failed save and retr
 
 test('keeps the description dialog open after a write failure and retries without losing text', async ({extension, api}) => {
   const panel = await openForm({extension, api}, 'formdata', [textRow])
-  await click(panel, '#show-collections')
-  await panel.getByRole('button', {name: 'Description', exact: true}).click()
+  await openCollections(panel)
+  await rowAction(panel.locator('.collection-row').first(), 'Description')
   await fill(panel, '#level-notes', 'Pending notes')
   await blockCollectionWrites(panel)
   await click(panel, '#notes-form [type=submit]')
@@ -205,11 +259,10 @@ for (const mode of ['urlencoded', 'formdata']) {
     await fill(panel, '#fields-rows [data-field=value]', 'Edited & ready')
     await saveExample(panel)
     await fill(panel, '#description', 'Updated')
-    await panel.locator('#examples summary').first().click()
-    await click(panel, '#examples details:first-child button')
+    await click(panel, '#examples .example:first-child button')
     await save(panel)
-    await click(panel, '#show-collections')
-    await panel.getByRole('button', {name: 'Export', exact: true}).click()
+    await openCollections(panel)
+    await rowAction(panel.locator('.collection-row').first(), 'Export')
     const ready = panel.waitForEvent('download')
     await click(panel, '#confirm-collection-export')
     const download = await ready

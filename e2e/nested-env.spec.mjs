@@ -1,7 +1,7 @@
 /** Folder and request envs resolve through their saved ancestry in the real panel. */
 import {appendFile, writeFile} from 'node:fs/promises'
 import {test, expect} from './fixtures.mjs'
-import {click, fill, forkBase, send, echoedRequest, storedCollections, folderOption} from './panel-helpers.mjs'
+import {click, fill, forkBase, send, echoedRequest, storedCollections, folderOption, openCollections, rowAction} from './panel-helpers.mjs'
 
 function row(panel, name) {
   return panel.locator('.collection-row').filter({has: panel.locator('[data-item-name]').filter({hasText: new RegExp(`^${name}$`)})})
@@ -33,7 +33,7 @@ async function setup(panel) {
   await fill(panel, '#new-collection-name', 'API')
   await click(panel, '#confirm-save-as')
   await expect(panel.locator('#save-as-dialog')).toBeHidden()
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await folder(panel, 'Outer', 'API')
   await folder(panel, 'Inner', 'Outer')
   await click(panel, '#close-collections')
@@ -47,8 +47,8 @@ async function setup(panel) {
 }
 
 async function openEnv(panel, name) {
-  await click(panel, '#show-collections')
-  await row(panel, name).getByRole('button', {name: 'Environments', exact: true}).click()
+  await openCollections(panel)
+  await rowAction(row(panel, name), 'Environments')
   await expect(panel.locator('#env-editor')).toBeVisible()
   await expect(panel.locator('#env-collection-name')).toContainText(name)
 }
@@ -71,7 +71,7 @@ async function setEnv(panel, level, fork, values) {
 }
 
 async function loadRequest(panel, name) {
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await row(panel, name).locator('[data-open-collection-request]').click()
   await expect(panel.locator('#collections-dialog')).toBeHidden()
 }
@@ -149,8 +149,8 @@ test('deleting folders and requests removes their envs and clears the last chose
   await loadRequest(panel, 'Outside')
   await expect(panel.locator('#env-picker option')).toHaveText(['No env', 'folder-only', 'request-only'])
   await panel.locator('#env-picker').selectOption('request-only')
-  await click(panel, '#show-collections')
-  await row(panel, 'Override request').getByRole('button', {name: 'Delete', exact: true}).click()
+  await openCollections(panel)
+  await rowAction(row(panel, 'Override request'), 'Delete')
   await expect(row(panel, 'Override request')).toHaveCount(0)
   await click(panel, '#close-collections')
   await expect(panel.locator('#env-picker')).toHaveValue('')
@@ -158,8 +158,8 @@ test('deleting folders and requests removes their envs and clears the last chose
   await panel.locator('#env-picker').selectOption('folder-only')
   const before = await panel.evaluate(storedCollections)
   expect(before.collections[0].requests[1].requests[0].env.forks[0].name).toBe('folder-only')
-  await click(panel, '#show-collections')
-  await row(panel, 'Outer').getByRole('button', {name: 'Delete', exact: true}).click()
+  await openCollections(panel)
+  await rowAction(row(panel, 'Outer'), 'Delete')
   await expect(panel.locator('#collection-delete-warning')).toBeVisible()
   await proof(panel, 'nested-env-folder-delete-confirm')
   await click(panel, '#confirm-collection-delete')

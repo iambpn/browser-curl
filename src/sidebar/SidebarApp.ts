@@ -15,6 +15,8 @@ import {
 } from '../history/request-store'
 import {CollectionsPanel} from './CollectionsPanel'
 import {EnvAutocomplete} from './EnvAutocomplete'
+import {JsonBodyEditor} from './JsonBodyEditor'
+import {isJsonText, jsonNodes} from '../shared/json-highlight'
 import {requestEnvSuggestions} from '../env/suggestions'
 import type {EnvSuggestion} from '../env/suggestions'
 import {COLLECTION_KEY_PREFIX, chooseCollectionEnv, findCollectionLevel, findCollectionRequest, loadCollection} from '../collections/collection-store'
@@ -120,6 +122,11 @@ function firstLine(text: string): string {
   return line.trim()
 }
 
+/** Report whether an HTTP status means success. Every other status shows as an error. */
+function isSuccessStatus(status = 0): boolean {
+  return status >= 200 && status < 300
+}
+
 /** Return the history status text: Running, the HTTP status, or Failed. */
 function historyStatusLabel(summary: HistorySummary): string {
   if (summary.state === 'running') return 'Running'
@@ -168,6 +175,7 @@ class SidebarApp {
   private docs = new RequestDocs(() => this.persistWorkspace())
   private body = element<HTMLTextAreaElement>('#request-body')
   private bodyType = element<HTMLSelectElement>('#body-type')
+  private bodyColors = new JsonBodyEditor(this.body, () => this.bodyType.value === 'json')
   private authType = element<HTMLSelectElement>('#auth-type')
   private nameButton = element<HTMLButtonElement>('#request-name')
   private nameInput = element<HTMLInputElement>('#request-name-input')
@@ -542,8 +550,12 @@ class SidebarApp {
     time.dateTime = sentAt.toISOString()
     time.textContent = sentAt.toLocaleString()
     const status = item.querySelector<HTMLElement>('[data-history-status]')!
-    status.dataset.running = String(saved.state === 'running')
-    status.querySelector('[data-history-status-label]')!.textContent = historyStatusLabel(saved)
+    const isRunning = saved.state === 'running'
+    status.dataset.running = String(isRunning)
+    const label = status.querySelector<HTMLElement>('[data-history-status-label]')!
+    label.textContent = historyStatusLabel(saved)
+    label.classList.toggle('response-status', !isRunning)
+    label.dataset.success = String(isSuccessStatus(saved.httpStatus))
     const remove = item.querySelector<HTMLButtonElement>('[data-delete-history]')!
     remove.dataset.deleteHistory = saved.id
     remove.setAttribute('aria-label', `Delete ${saved.name}`)
@@ -790,11 +802,9 @@ class SidebarApp {
     const value = group === 'fields' ? this.fieldValue(input) : input
     const labels: Record<string, string> = {params: 'parameter', headers: 'header', fields: 'field'}
     const label = labels[group]
-    const notes = row.querySelector('details')!
-    const description = notes.querySelector('textarea')!
+    const description = row.querySelector<HTMLTextAreaElement>('[data-field="description"]')!
     description.setAttribute('aria-label', `${label} description`)
     description.value = entry?.description ?? ''
-    notes.open = Boolean(description.value)
     if (group === 'fields') this.addUpload(row, entry?.fileNames)
     enabled.setAttribute('aria-label', `Include ${label}`)
     key.setAttribute('aria-label', `${label} key`)
@@ -819,25 +829,27 @@ class SidebarApp {
     return field
   }
 
-  /** Keep the file picker in the DOM only and display remembered names after reopening. */
+  /** Add the type and file cells to a form row. Show the chosen file names, or the remembered names after reopening. */
   private addUpload(row: HTMLElement, names?: string[]): void {
     const template = element<HTMLTemplateElement>('#upload-template')
-    row.append(template.content.cloneNode(true))
-    const options = row.querySelector<HTMLElement>('.upload-options')!
-    const type = options.querySelector('select')!
-    const picker = options.querySelector('input')!
-    const note = options.querySelector('span')!
+    const cells = template.content.cloneNode(true) as DocumentFragment
+    const type = cells.querySelector('select')!
+    const files = cells.querySelector<HTMLElement>('.field-files')!
+    const picker = files.querySelector('input')!
+    const note = files.querySelector('span')!
     const value = row.querySelector<HTMLTextAreaElement>('[data-field="value"]')!
+    value.before(type)
+    value.after(files)
     type.value = names ? 'file' : 'text'
     picker.dataset.names = JSON.stringify(names ?? [])
     /** Show the active input and mark missing local files. */
     function refresh(): void {
       const file = type.value === 'file'
       value.hidden = file
-      picker.hidden = !file
-      const selected = picker.files?.length
-      const missing = file && !selected && names?.length
-      note.textContent = missing ? `Select again: ${names?.join(', ')}` : ''
+      files.hidden = !file
+      const selected = Array.from(picker.files ?? [], ({name}) => name)
+      const remembered = names?.length ? `Select again: ${names.join(', ')}` : ''
+      note.textContent = selected.length ? selected.join(', ') : remembered
     }
     type.addEventListener('change', refresh)
     picker.addEventListener('change', refresh)
@@ -869,7 +881,7 @@ class SidebarApp {
       const key = row.querySelector<HTMLInputElement>('[data-field="key"]')!
       const value = row.querySelector<HTMLInputElement | HTMLTextAreaElement>('[data-field="value"]')!
       const entry: RequestEntry = {enabled: enabled.checked, key: key.value, value: value.value}
-      const description = row.querySelector<HTMLTextAreaElement>('.row-notes textarea')!.value
+      const description = row.querySelector<HTMLTextAreaElement>('[data-field="description"]')!.value
       if (description) entry.description = description
       if (group === 'fields') this.readField(row, entry)
       entries.push(entry)
@@ -1155,23 +1167,27 @@ class SidebarApp {
     note.hidden = !disabled
     note.textContent = ''
     if (disabled) {
-      note.textContent = `${method} requests do not send a body. Select POST, PUT, PATCH, DELETE, or OPTIONS to enable the editor.`
+      note.textContent = `${method} requests do not send a body. Select POST, PUT, PATCH, DELETE, or OPTIONS to edit the body.`
     }
     element('#request-method-label').textContent = method
     this.method.dataset.method = method
     this.updateBodyFormat()
   }
 
-  /** Update body format hints without changing or deleting the user's draft. */
+  /** Show the editor and hint for the body format. Hide them if the method sends no body, and always keep the user's draft. */
   private updateBodyFormat = (): void => {
     const fields = element<HTMLFieldSetElement>('#form-fields')
-    fields.hidden = !this.isForm()
-    fields.disabled = this.body.disabled
-    this.body.hidden = this.isForm()
+    const hasBody = !this.body.disabled
+    fields.hidden = !hasBody || !this.isForm()
+    fields.disabled = !hasBody
+    element('#json-editor').hidden = !hasBody || this.isForm()
+    const hint = element('#body-content-type')
+    hint.hidden = !hasBody
+    this.bodyColors.refresh()
     const multipart = this.bodyType.value === 'formdata'
     fields.classList.toggle('multipart', multipart)
     if (this.isForm()) {
-      element('#body-content-type').textContent = multipart
+      hint.textContent = multipart
         ? 'BrowserCurl sets the multipart boundary. Select files again after reopening.'
         : 'Default Content-Type: application/x-www-form-urlencoded'
       return
@@ -1180,12 +1196,7 @@ class SidebarApp {
     const contentType = isJson ? 'application/json' : 'text/plain'
     const format = isJson ? 'JSON' : 'Text'
     this.body.setAttribute('aria-label', `${format} request body`)
-    if (this.body.disabled) {
-      this.body.placeholder = `${this.method.value} requests do not send a body.`
-    } else {
-      this.body.placeholder = isJson ? '{\n  "name": "Hello, world"\n}' : 'Enter your request body…'
-    }
-    const hint = element('#body-content-type')
+    this.body.placeholder = isJson ? '{\n  "name": "Hello, world"\n}' : 'Enter your request body…'
     hint.textContent = `Default Content-Type: ${contentType}. A Content-Type in the Headers tab overrides this value.`
   }
 
@@ -1458,8 +1469,7 @@ class SidebarApp {
   private renderResponseStats(response: HttpResponsePayload): void {
     const status = `${response.status} ${response.statusText}`.trim()
     element('#response-status').textContent = status
-    const isSuccess = response.status >= 200 && response.status < 300
-    element('#response-status').dataset.success = String(isSuccess)
+    element('#response-status').dataset.success = String(isSuccessStatus(response.status))
     element('#response-time').textContent = `${response.durationMs} ms`
     const size = formatSize(response.size)
     element('#response-size').textContent = response.isTruncated ? `${size} (cut off)` : size
@@ -1553,10 +1563,18 @@ class SidebarApp {
     return this.prettyBody
   }
 
+  /** Return the Content-Type that the server sent, or an empty string. */
+  private responseContentType(): string {
+    const header = this.response?.headers.find(([key]) => key.toLowerCase() === 'content-type')
+    return header?.[1] ?? ''
+  }
+
   /** Render server text safely, without interpreting it as HTML. Runs for a new response or a format change. */
   private renderResponseBody = (): void => {
     const placeholder = this.response ? bodyPlaceholder(this.response) : undefined
-    this.responseContent.textContent = placeholder ?? this.formattedBody()
+    const text = placeholder ?? this.formattedBody()
+    const isJson = placeholder === undefined && isJsonText(this.responseBody, this.responseContentType())
+    this.responseContent.replaceChildren(...(isJson ? jsonNodes(text) : [text]))
     this.copyLabel.textContent = 'Copy'
   }
 
@@ -1597,6 +1615,7 @@ class SidebarApp {
     void requestDiskSync().catch(this.reportDiskSyncFailure)
     this.disposed = true
     this.envAutocomplete.dispose()
+    this.bodyColors.dispose()
     if (this.resizeStart) this.rememberResponseHeight()
     chrome.storage.onChanged.removeListener(this.handleStorageChange)
     document.body.classList.remove('is-resizing')

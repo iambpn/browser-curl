@@ -21,7 +21,7 @@ A REST API client in the browser sidebar for Chromium and Firefox. Send HTTP req
 
 - **Request editor:** Set the method, URL, query parameters, headers, body, and authorization. Send JSON, text, or forms with files.
 - **cURL import:** Paste a cURL command into the URL field to fill the editor.
-- **Collections:** Save requests in collections and nested folders.
+- **Collections:** Save requests in collections and nested folders, and search them by name or URL.
 - **Descriptions and examples:** Describe your requests and save example responses. See [Descriptions and examples](docs/collections.md#descriptions-and-examples).
 - **Postman compatibility:** Import Postman Collection v2.0 and v2.1 files, and export collections as v2.1 files. See [what the import keeps and drops](docs/collections.md#import-from-postman).
 - **Environments:** Use variables such as `{{name}}` with different values for `local` and `staging`.
