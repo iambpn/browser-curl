@@ -1486,10 +1486,13 @@ class SidebarApp {
     }
   }
 
-  /** Send current draft values and request a backup of saved collection data without saving editor changes. */
+  /**
+   * Send current draft values and request a backup of saved collection data without saving editor changes.
+   * Nothing is sent during startup, because the panel does not know yet if its window is private.
+   */
   private sendRequest = async (event: SubmitEvent): Promise<void> => {
     event.preventDefault()
-    if (this.preparingSend) return
+    if (this.restoringWorkspace || this.preparingSend) return
     if (this.runningId) {
       await this.cancelRunningRequest()
       return

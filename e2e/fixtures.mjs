@@ -126,10 +126,10 @@ class ExtensionSession {
   }
 }
 
-/** Check the production sidebar's startup guard before interacting with restored fields. */
+/** Check that the production sidebar ran its scripts and restored its fields. */
 function panelRestored() {
   const root = document.querySelector('#root')
-  return root && !root.inert
+  return document.readyState === 'complete' && root && !root.inert
 }
 
 /** Check that the options page loaded the saved settings and enabled its form. */

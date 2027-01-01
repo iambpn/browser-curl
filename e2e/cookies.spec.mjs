@@ -401,6 +401,36 @@ async function privateCookies({extension, api}) {
 }
 test('keeps private cookies apart and deletes them with the last private window', privateCookies)
 
+/** Browser callback: report a private window, but only after the test calls window.reportWindow(). */
+function delayWindowType() {
+  chrome.windows.getCurrent = (finish) => {
+    window.reportWindow = () => finish({incognito: true})
+  }
+}
+
+/** Browser callback: try to send a request with the keyboard shortcut. */
+function pressSendShortcut(address) {
+  document.querySelector('#request-url').value = address
+  document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', ctrlKey: true}))
+}
+
+/** Send nothing while the panel does not know if its window is private. Then send only private cookies. */
+async function unknownWindowType({extension, api}) {
+  const normal = await extension.openPanel()
+  await sendTo(normal, cookieUrl(api.origin, '/echo', ['sid=normal; Path=/']))
+  const panel = await extension.context.newPage()
+  await panel.addInitScript(delayWindowType)
+  await panel.goto(normal.url())
+  await panel.waitForFunction(() => window.reportWindow)
+  await panel.evaluate(pressSendShortcut, `${api.origin}/early`)
+  await panel.evaluate(() => window.reportWindow())
+  await expect(panel.locator('#history-description')).toContainText('private window')
+  expect(await cookieSentTo(panel, api)).toBeUndefined()
+  expect(api.requests.map(({url}) => new URL(url, api.origin).pathname)).toEqual(['/echo', '/echo'])
+  expect(await normal.evaluate(storedHistory)).toHaveLength(1)
+}
+test('sends nothing before the panel knows if its window is private', unknownWindowType)
+
 /** Keep the history and the draft of a private window only while its panel is open. */
 async function privateHistory({extension, api}) {
   await extension.allowPrivateWindows()

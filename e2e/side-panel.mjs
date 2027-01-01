@@ -25,10 +25,10 @@ function readElements(selector) {
   }))
 }
 
-/** Browser callback: check that the sidebar restored its draft. */
+/** Browser callback: check that the sidebar ran its scripts and restored its draft. */
 function isRestored() {
   const root = document.querySelector('#root')
-  return Boolean(root && !root.inert)
+  return Boolean(document.readyState === 'complete' && root && !root.inert)
 }
 
 /** One open side panel. */
