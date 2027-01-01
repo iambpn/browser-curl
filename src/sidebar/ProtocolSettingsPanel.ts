@@ -1,7 +1,7 @@
 /** Show and edit the protocol settings of the current request in the Settings tab. */
 import type {EditorState} from '../history/request-state'
 import {
-  BOOLEAN_SETTING_DEFAULTS, DISABLED_HEADERS_SETTING, isRemovableHeader, isSettingsObject, readProtocolOptions,
+  BOOLEAN_SETTING_DEFAULTS, DISABLED_HEADERS_SETTING, hasUsableSetting, isRemovableHeader, readProtocolOptions,
   resolveProtocolSettings, unappliedSettings
 } from '../requests/protocol-settings'
 import type {ProtocolLevel, ProtocolSettings, UnappliedSetting} from '../requests/protocol-settings'
@@ -31,11 +31,8 @@ export class ProtocolSettingsPanel {
   private own: ProtocolSettings = {}
   private levels: ProtocolLevel[] = []
 
-  /**
-   * Connect the controls. encodingChanged runs after the user turns URL encoding on or off.
-   * changed runs after a button edit, because a button sends no input event that saves the draft.
-   */
-  constructor(private encodingChanged: () => void, private changed: () => void) {
+  /** Connect the controls. changed runs after a button edit, because a button sends no input event that saves the draft. */
+  constructor(private changed: () => void) {
     for (const select of this.selects) select.addEventListener('change', () => this.editChoice(select))
     this.maximum.addEventListener('input', this.editMaximum)
     this.headerList.addEventListener('change', this.editHeaders)
@@ -60,21 +57,9 @@ export class ProtocolSettingsPanel {
     return Object.keys(this.own).length ? {protocolSettings: {...this.own}} : {}
   }
 
-  /** Return true when the request sends its query text as entered. */
-  isUrlEncodingOff(): boolean {
-    const settings = resolveProtocolSettings(this.own, this.levels)
-    return readProtocolOptions(settings)?.disableUrlEncoding ?? false
-  }
-
-  /** Return true when a request without own settings sends its query text as entered. */
-  isInheritedUrlEncodingOff(): boolean {
-    const settings = resolveProtocolSettings(undefined, this.levels)
-    return readProtocolOptions(settings)?.disableUrlEncoding ?? false
-  }
-
-  /** Return the level that supplies a setting when the request itself has no value. */
+  /** Return the level that supplies a setting when the request itself has no valid value. */
   private inheritedLevel(name: string): ProtocolLevel | undefined {
-    return this.levels.find((level) => Object.hasOwn(level.settings, name))
+    return this.levels.find((level) => hasUsableSetting(level.settings, name))
   }
 
   /** Set one of the request's own settings, or remove it when the value is undefined. */
@@ -85,11 +70,9 @@ export class ProtocolSettingsPanel {
 
   /** Save an On, Off, or default choice. */
   private editChoice(select: HTMLSelectElement): void {
-    const wasEncodingOff = this.isUrlEncodingOff()
     const value = select.value ? select.value === 'true' : undefined
     this.setOwn(select.dataset.protocolSetting!, value)
     this.render()
-    if (this.isUrlEncodingOff() !== wasEncodingOff) this.encodingChanged()
   }
 
   /** Save a whole number, use the default for an empty field, and undo any other input. */
@@ -117,17 +100,25 @@ export class ProtocolSettingsPanel {
     this.headerList.querySelector<HTMLInputElement>(`[value="${CSS.escape(name)}"]`)?.focus()
   }
 
-  /** Remove the request's own header list, so the inherited list applies again. */
+  /** Remove the request's own header list, so the inherited list applies again. The button hides, so focus the list. */
   private useInheritedHeaders = (): void => {
     this.setOwn(DISABLED_HEADERS_SETTING, undefined)
     this.render()
+    this.headerList.querySelector('input')?.focus()
     this.changed()
   }
 
-  /** Return the header list that applies to the request, or an empty list when the value is not a JSON object. */
+  /** Return the header list that applies to the request, or an empty list when there is none. */
   private headerSettings(): ProtocolSettings {
     const headers = resolveProtocolSettings(this.own, this.levels)[DISABLED_HEADERS_SETTING]
-    return isSettingsObject(headers) ? headers : {}
+    return (headers ?? {}) as ProtocolSettings
+  }
+
+  /** List the settings without effect from the request and its levels. An inner value hides an outer one with its name. */
+  private unappliedWithSources(): UnappliedSetting[] {
+    let settings: ProtocolSettings = {...this.own}
+    for (const level of this.levels) settings = {...level.settings, ...settings}
+    return unappliedSettings(settings)
   }
 
   /** Update every control, the not-applied list, and the tab badge from the current settings. */
@@ -136,9 +127,8 @@ export class ProtocolSettingsPanel {
     for (const select of this.selects) this.renderChoice(select)
     this.renderMaximum()
     this.renderHeaders()
-    const unapplied = unappliedSettings(settings)
-    this.renderUnapplied(unapplied)
-    const unappliedNames = new Set(unapplied.map(({name}) => name))
+    this.renderUnapplied(this.unappliedWithSources())
+    const unappliedNames = new Set(unappliedSettings(settings).map(({name}) => name))
     const appliedNames = Object.keys(settings).filter((name) => !unappliedNames.has(name))
     this.count.textContent = String(appliedNames.length)
     this.count.hidden = appliedNames.length === 0
@@ -154,7 +144,7 @@ export class ProtocolSettingsPanel {
   /** Name the folder or collection that supplies a setting, or hide the note when the request has its own value. */
   private renderSource(name: string): void {
     const source = element(`[data-setting-source="${name}"]`)
-    const level = Object.hasOwn(this.own, name) ? undefined : this.inheritedLevel(name)
+    const level = hasUsableSetting(this.own, name) ? undefined : this.inheritedLevel(name)
     source.hidden = !level
     source.textContent = level ? `Set by “${level.name}”.` : ''
   }
@@ -164,11 +154,10 @@ export class ProtocolSettingsPanel {
     const name = select.dataset.protocolSetting!
     const ownValue = this.own[name]
     select.value = typeof ownValue === 'boolean' ? String(ownValue) : ''
-    const inheritedValue = this.inheritedLevel(name)?.settings[name]
-    const isInherited = typeof inheritedValue === 'boolean'
-    const value = isInherited ? inheritedValue : BOOLEAN_SETTING_DEFAULTS.get(name)
+    const level = this.inheritedLevel(name)
+    const value = level ? level.settings[name] : BOOLEAN_SETTING_DEFAULTS.get(name)
     const label = select.querySelector(`option[value="${value}"]`)!.textContent
-    select.options[0].textContent = `${isInherited ? 'Inherited' : 'Default'}: ${label}`
+    select.options[0].textContent = `${level ? 'Inherited' : 'Default'}: ${label}`
     this.renderSource(name)
   }
 
@@ -204,7 +193,7 @@ export class ProtocolSettingsPanel {
       labels.push(label)
     }
     this.headerList.replaceChildren(...labels)
-    const hasOwnList = Object.hasOwn(this.own, DISABLED_HEADERS_SETTING)
+    const hasOwnList = hasUsableSetting(this.own, DISABLED_HEADERS_SETTING)
     this.inheritHeaders.hidden = !hasOwnList || !this.inheritedLevel(DISABLED_HEADERS_SETTING)
     this.renderSource(DISABLED_HEADERS_SETTING)
   }
@@ -217,7 +206,8 @@ export class ProtocolSettingsPanel {
       const item = template.content.cloneNode(true) as DocumentFragment
       item.querySelector('code')!.textContent = `${name}: ${JSON.stringify(value)}`
       const [settingName] = name.split('.')
-      const level = Object.hasOwn(this.own, settingName) ? undefined : this.inheritedLevel(settingName)
+      const isOwn = Object.hasOwn(this.own, settingName)
+      const level = isOwn ? undefined : this.levels.find((parent) => Object.hasOwn(parent.settings, settingName))
       const source = level ? ` Set by “${level.name}”.` : ''
       item.querySelector('p')!.textContent = reason + source
       items.push(item)

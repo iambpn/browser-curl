@@ -7,7 +7,7 @@ import {buildRequest, isContentTypeOff} from '../requests/request'
 import {readProtocolOptions, resolveProtocolSettings} from '../requests/protocol-settings'
 import type {ProtocolLevel} from '../requests/protocol-settings'
 import {formatRequestLog} from '../requests/request-log'
-import {editorUrlParts, encodeEditorParameter, literalEditorParameter, readEditorQuery} from '../requests/editor-url'
+import {editorQueryParameter, editorUrlParts, readEditorQuery} from '../requests/editor-url'
 import {formatResponse, formatSize} from '../responses/format-response'
 import type {RequestAuthorization, RequestDraft, RequestEntry} from '../requests/request-types'
 import {loadResponseHeight, saveResponseHeight} from '../responses/response-height'
@@ -197,7 +197,7 @@ class SidebarApp {
   private method = element<HTMLSelectElement>('#request-method')
   private send = element<HTMLButtonElement>('#send-request')
   private docs = new RequestDocs(() => this.persistWorkspace())
-  private settings = new ProtocolSettingsPanel(() => this.updateUrl(), () => this.persistWorkspace())
+  private settings = new ProtocolSettingsPanel(() => this.persistWorkspace())
   private body = element<HTMLTextAreaElement>('#request-body')
   private bodyType = element<HTMLSelectElement>('#body-type')
   private bodyColors = new JsonBodyEditor(this.body, () => this.bodyType.value === 'json')
@@ -950,7 +950,7 @@ class SidebarApp {
       else active.push(entry)
     }
     element('#params-rows').replaceChildren()
-    for (const [key, value] of readEditorQuery(search, this.settings.isUrlEncodingOff())) {
+    for (const [key, value] of readEditorQuery(search)) {
       const index = active.findIndex((entry) => entry.key === key)
       const previous = index < 0 ? undefined : active.splice(index, 1)[0]
       this.addRow('params', {enabled: true, key, value, description: previous?.description})
@@ -989,10 +989,6 @@ class SidebarApp {
     this.stateBeforeImport = this.readEditorState()
     const importedState = editorStateFromDraft(imported.draft)
     importedState.name = this.stateBeforeImport.name
-    if (this.settings.isInheritedUrlEncodingOff()) {
-      const {search} = editorUrlParts(importedState.url)
-      importedState.params = readEditorQuery(search, true).map(([key, value]) => ({enabled: true, key, value}))
-    }
     this.applyEditorState(importedState)
     this.showImportNotice(summary, imported.warnings, true)
     this.showImportedTab(imported.draft)
@@ -1123,10 +1119,9 @@ class SidebarApp {
     if (isCurlCommand(this.url.value)) return
     const {address, hash} = editorUrlParts(this.url.value.trim())
     if (!address.trim()) return
-    const encode = this.settings.isUrlEncodingOff() ? literalEditorParameter : encodeEditorParameter
     const query = this.readRows('params')
       .filter((entry) => entry.enabled && entry.key.trim())
-      .map((entry) => `${encode(entry.key)}=${encode(entry.value)}`)
+      .map(editorQueryParameter)
       .join('&')
     this.lastUrlSearch = query ? `?${query}` : ''
     this.url.value = address + this.lastUrlSearch + hash
@@ -1462,8 +1457,7 @@ class SidebarApp {
           existingLink = link
           existingDestination = link ? undefined : this.collectionDestination
           levels = inheritedProtocolLevels(collection, sourceId!)
-          const isLiteralQuery = readProtocolOptions(resolveProtocolSettings(editor.protocolSettings, levels))?.disableUrlEncoding
-          const result = resolveEditor(chain, collection.chosenEnv ?? null, editor, isLiteralQuery)
+          const result = resolveEditor(chain, collection.chosenEnv ?? null, editor)
           if (result.missing) {
             const names = result.missing.map((name) => `“${name}”`).join(', ')
             const context = collection.chosenEnv ? `env “${collection.chosenEnv}”` : 'no env is chosen'

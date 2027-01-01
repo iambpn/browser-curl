@@ -39,8 +39,9 @@ For normal use, see the [User guide](user-guide.md).
 
 ## URLs
 
-- The browser always encodes spaces, quotes, and letters such as é, also if you turn off **Encode the URL**.
-- **Encode the URL** changes only the query. The browser always encodes the path.
+- The browser always encodes spaces, quotes, `<`, `>`, and letters such as é. You cannot turn this off.
+- Characters such as `{`, `|`, and a single `%` are sent in the query as you enter them. If the server rejects them, enter the code instead, such as `%7B` or `%25`.
+- A plus sign in the query stays a plus sign, and many servers read it as a space. To send a real plus sign, enter `%2B`.
 - A parameter without a value gets an equals sign. For example, `?flag` is sent as `?flag=`.
 - The text after `#` is not sent. To send `#` in a query value, enter the value in the **Params** tab.
 - A URL cannot contain a username and password, such as `https://user:password@example.com`. Use **Basic auth** in the **Authorization** tab.
@@ -85,6 +86,7 @@ browsercurl keeps these settings for the export, but they do not change the requ
 | `tlsPreferServerCiphers`, `tlsDisabledProtocols`, `tlsCipherSelection` | The browser controls encryption. |
 | `insecureHTTPParser` | The browser reads HTTP responses itself. |
 | `disableBodyPruning` | GET and HEAD requests do not send a body. |
+| `disableUrlEncoding` | The browser always encodes spaces, quotes, and letters such as é. Other text is sent as you enter it. |
 | `disableCookies` | browsercurl never sends the cookies that the browser saved. |
 
 Requests inherit the settings of imported folders and collections. You can change the settings of a request, but not those of a folder or collection.

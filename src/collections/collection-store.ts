@@ -5,6 +5,7 @@ import type {ImportedCollection, ImportedItem} from './postman-converter'
 import {exportPostmanCollection, importPostmanEnv} from './postman-converter.ts'
 import {addBaseName, collectionEnvs, createEnv, createFork, pickerOptions, resetMissingChosenEnv, setForkValue} from '../env/env.ts'
 import type {LevelEnv} from '../env/env'
+import {withQueryText} from '../requests/editor-url.ts'
 import type {ProtocolLevel, ProtocolSettings} from '../requests/protocol-settings'
 
 /** One entry in the collection index, in creation order. */
@@ -70,11 +71,24 @@ export async function listCollections(): Promise<CollectionSummary[]> {
   return (items[COLLECTION_INDEX_KEY] as CollectionSummary[] | undefined) ?? []
 }
 
+/** Return an item whose requests have parameter rows with the query text of their URLs, at any depth. */
+function restoreItem(item: CollectionItem): CollectionItem {
+  if ('requests' in item) return {...item, requests: item.requests.map(restoreItem)}
+  return {...item, editor: withQueryText(item.editor)}
+}
+
+/** Read one saved collection. */
+async function readSavedCollection(id: string): Promise<Collection | undefined> {
+  const key = COLLECTION_KEY_PREFIX + id
+  const items = await readStorage(key)
+  const collection = items[key] as Collection | undefined
+  return collection && {...collection, requests: collection.requests.map(restoreItem)}
+}
+
 /** Ordinary reads stay available during pending edits; sending waits for the latest saved envs. */
 export async function loadCollection(id: string, options: {waitForWrites?: boolean} = {}): Promise<Collection | undefined> {
   if (options.waitForWrites) return navigator.locks.request(COLLECTION_INDEX_KEY, () => readCollection(id))
-  const items = await readStorage(COLLECTION_KEY_PREFIX + id)
-  const collection = items[COLLECTION_KEY_PREFIX + id] as Collection | undefined
+  const collection = await readSavedCollection(id)
   // Re-read under the write lock when migration is needed, since an edit may have happened meanwhile.
   return collection?.variables !== undefined
     ? navigator.locks.request(COLLECTION_INDEX_KEY, () => readCollection(id)) : collection
@@ -82,9 +96,7 @@ export async function loadCollection(id: string, options: {waitForWrites?: boole
 
 /** Caller holds the collection lock, so migration cannot overwrite an edit or restore a deleted record. */
 async function readCollection(id: string): Promise<Collection | undefined> {
-  const key = COLLECTION_KEY_PREFIX + id
-  const items = await readStorage(key)
-  const collection = items[key] as Collection | undefined
+  const collection = await readSavedCollection(id)
   if (collection?.variables !== undefined) {
     const imported = importPostmanEnv(collection.variables)
     const env = collection.env ??= createEnv()
@@ -97,7 +109,7 @@ async function readCollection(id: string): Promise<Collection | undefined> {
       collection.chosenEnv ??= 'imported'
     } else collection.chosenEnv ??= null
     delete collection.variables
-    await writeStorage({[key]: collection})
+    await writeStorage({[COLLECTION_KEY_PREFIX + id]: collection})
   }
   return collection
 }

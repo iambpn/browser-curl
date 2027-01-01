@@ -5,7 +5,8 @@
  */
 import type {HttpResultMessage} from '../requests/http-messages'
 import {summarizeSavedRequest} from './request-state.ts'
-import type {HistorySummary, SavedRequest, SentEditorState, WorkspaceState} from './request-state'
+import type {HistorySummary, PanelSnapshot, SavedRequest, SentEditorState, WorkspaceState} from './request-state'
+import {withQueryText} from '../requests/editor-url.ts'
 import {readStorage, removeStorage, writeStorage} from '../shared/storage.ts'
 
 /** Prefix for the entry keys of sent requests. Use it to recognize entry changes in storage events. */
@@ -43,10 +44,19 @@ function mutateHistory(operation: () => Promise<void>): Promise<void> {
   return mutation
 }
 
+/** Return a panel snapshot whose parameter rows hold the query text of its URL. */
+function restoreSnapshot(snapshot: PanelSnapshot): PanelSnapshot {
+  return {...snapshot, editor: withQueryText(snapshot.editor)}
+}
+
 /** Restore the workspace without reading or exposing unrelated extension preferences. */
 export async function loadWorkspace(): Promise<WorkspaceState | undefined> {
   const items = await readStorage(WORKSPACE_KEY)
-  return items[WORKSPACE_KEY] as WorkspaceState | undefined
+  const workspace = items[WORKSPACE_KEY] as WorkspaceState | undefined
+  if (!workspace) return undefined
+  const restored: WorkspaceState = {draft: restoreSnapshot(workspace.draft)}
+  if (workspace.preview) restored.preview = restoreSnapshot(workspace.preview)
+  return restored
 }
 
 /** Persist the complete draft and optional history preview without adding a sent request. */
@@ -58,7 +68,8 @@ export function saveWorkspace(workspace: WorkspaceState): Promise<void> {
 export async function loadSavedRequest(id: string): Promise<SavedRequest | undefined> {
   const key = entryKey(id)
   const items = await readStorage(key)
-  return items[key] as SavedRequest | undefined
+  const saved = items[key] as SavedRequest | undefined
+  return saved && {...saved, editor: withQueryText(saved.editor)}
 }
 
 /** List the history data of sent requests, newest first, without reading requests or response bodies. */

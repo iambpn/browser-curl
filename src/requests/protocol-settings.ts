@@ -24,8 +24,6 @@ export interface ProtocolOptions {
   followAuthorizationHeader?: true
   /** True when only the first request sends the Referer header. */
   removeRefererHeaderOnRedirect?: true
-  /** True when query text is sent as entered, apart from the characters that the browser always encodes. */
-  disableUrlEncoding?: true
   /** Lowercase names of the automatic headers to leave out. */
   disabledHeaders?: string[]
 }
@@ -43,15 +41,14 @@ export const DISABLED_HEADERS_SETTING = 'disabledSystemHeaders'
 /**
  * The on/off settings that BrowserCurl applies, with their defaults.
  * Use followRedirects to follow redirects, followOriginalHttpMethod to keep the method and body on redirects,
- * followAuthorizationHeader to send Authorization to another origin, removeRefererHeaderOnRedirect to send Referer
- * only once, and disableUrlEncoding to send query text as entered.
+ * followAuthorizationHeader to send Authorization to another origin, and removeRefererHeaderOnRedirect to send Referer
+ * only once.
  */
 export const BOOLEAN_SETTING_DEFAULTS = new Map<string, boolean>([
   ['followRedirects', true],
   ['followOriginalHttpMethod', false],
   ['followAuthorizationHeader', false],
-  ['removeRefererHeaderOnRedirect', false],
-  ['disableUrlEncoding', false]
+  ['removeRefererHeaderOnRedirect', false]
 ])
 
 /** Headers that the network stack adds after every point where an extension can remove them. */
@@ -66,6 +63,7 @@ const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9a-z-]+$/i
 const UNAPPLIED_REASONS = new Map<string, string>([
   ['disableBodyPruning', 'GET and HEAD requests do not send a body.'],
   ['disableCookies', 'BrowserCurl never sends the cookies that the browser saved.'],
+  ['disableUrlEncoding', 'The browser always encodes spaces, quotes, and letters such as é, and leaves other text as entered.'],
   ['insecureHTTPParser', 'The browser reads HTTP responses itself.'],
   ['protocolVersion', 'The browser selects the HTTP version.'],
   ['strictSSL', 'The browser always checks certificates.'],
@@ -89,16 +87,33 @@ function isRedirectLimit(value: unknown): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 0
 }
 
+/** Return false when BrowserCurl applies this setting but the value is not valid, such as text for an on/off setting. */
+function isUsableValue(name: string, value: unknown): boolean {
+  if (BOOLEAN_SETTING_DEFAULTS.has(name)) return typeof value === 'boolean'
+  if (name === 'maxRedirects') return isRedirectLimit(value)
+  return name !== DISABLED_HEADERS_SETTING || isSettingsObject(value)
+}
+
+/** Return true when the settings hold a value for this name that is not invalid. */
+export function hasUsableSetting(settings: ProtocolSettings, name: string): boolean {
+  return Object.hasOwn(settings, name) && isUsableValue(name, settings[name])
+}
+
 /**
  * Combine a request's settings with its inherited ones. levels go from the inner folder to the collection.
- * The innermost value of each setting applies, as in Postman. disabledSystemHeaders is one value, so its lists do not merge.
+ * The innermost value of each setting applies, as in Postman. An invalid value is left out, so it hides no inherited value.
+ * disabledSystemHeaders is one value, so its lists do not merge.
  */
 export function resolveProtocolSettings(
   own: ProtocolSettings | undefined,
   levels: readonly ProtocolLevel[]
 ): ProtocolSettings {
-  let resolved: ProtocolSettings = {...own}
-  for (const level of levels) resolved = {...level.settings, ...resolved}
+  const resolved: ProtocolSettings = {}
+  for (const settings of [own ?? {}, ...levels.map((level) => level.settings)]) {
+    for (const [name, value] of Object.entries(settings)) {
+      if (!Object.hasOwn(resolved, name) && isUsableValue(name, value)) resolved[name] = value
+    }
+  }
   return resolved
 }
 
@@ -128,7 +143,6 @@ export function readProtocolOptions(settings: ProtocolSettings): ProtocolOptions
   if (settingValue(settings, 'followOriginalHttpMethod') === true) options.followOriginalHttpMethod = true
   if (settingValue(settings, 'followAuthorizationHeader') === true) options.followAuthorizationHeader = true
   if (settingValue(settings, 'removeRefererHeaderOnRedirect') === true) options.removeRefererHeaderOnRedirect = true
-  if (settingValue(settings, 'disableUrlEncoding') === true) options.disableUrlEncoding = true
   const maxRedirects = settingValue(settings, 'maxRedirects')
   if (isRedirectLimit(maxRedirects)) options.maxRedirects = maxRedirects
   const disabledHeaders = disabledHeaderNames(settings)
@@ -136,16 +150,14 @@ export function readProtocolOptions(settings: ProtocolSettings): ProtocolOptions
   return Object.keys(options).length ? options : undefined
 }
 
-/** Return true when BrowserCurl applies the value of a setting other than disabledSystemHeaders. */
-function isApplied(name: string, value: unknown): boolean {
-  if (BOOLEAN_SETTING_DEFAULTS.has(name)) return typeof value === 'boolean'
-  return name === 'maxRedirects' && isRedirectLimit(value)
+/** Return true for the name of a setting that BrowserCurl applies when its value is valid. */
+function isSupportedSetting(name: string): boolean {
+  return BOOLEAN_SETTING_DEFAULTS.has(name) || name === 'maxRedirects' || name === DISABLED_HEADERS_SETTING
 }
 
 /** Return the reason why BrowserCurl does not apply a setting. */
 function unappliedReason(name: string): string {
-  const isKnown = BOOLEAN_SETTING_DEFAULTS.has(name) || name === 'maxRedirects' || name === DISABLED_HEADERS_SETTING
-  if (isKnown) return 'The value is not valid.'
+  if (isSupportedSetting(name)) return 'The value is not valid.'
   return UNAPPLIED_REASONS.get(name) ?? 'BrowserCurl does not know this setting.'
 }
 
@@ -167,7 +179,7 @@ export function unappliedSettings(settings: ProtocolSettings): UnappliedSetting[
     if (name === DISABLED_HEADERS_SETTING && isSettingsObject(value)) {
       const headers = unappliedHeaders(value)
       unapplied.push(...headers)
-    } else if (!isApplied(name, value)) {
+    } else if (!isSupportedSetting(name) || !isUsableValue(name, value)) {
       unapplied.push({name, value, reason: unappliedReason(name)})
     }
   }

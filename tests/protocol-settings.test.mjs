@@ -5,7 +5,7 @@ import postman from 'postman-collection'
 import {inheritedProtocolLevels} from '../src/collections/collection-store.ts'
 import {exportPostmanCollection, importPostmanCollection} from '../src/collections/postman-converter.ts'
 import {resolveEditor} from '../src/env/env.ts'
-import {literalEditorParameter, readEditorQuery} from '../src/requests/editor-url.ts'
+import {editorQueryParameter, readEditorQuery, withQueryText} from '../src/requests/editor-url.ts'
 import {
   protocolSettingsText, readProtocolOptions, resolveProtocolSettings, unappliedSettings
 } from '../src/requests/protocol-settings.ts'
@@ -64,7 +64,7 @@ function importWarnings() {
   const {warnings} = importFile(collectionFile({strictSSL: true, followRedirects: false}, {strictSSL: false}, everySetting))
   const names = warnings.map((warning) => warning.match(/^The protocol setting (\S+) is kept/)?.[1])
   assert.deepEqual(names, [
-    'strictSSL', 'disableCookies', 'disableBodyPruning', 'disabledSystemHeaders.content-length', 'insecureHTTPParser',
+    'strictSSL', 'disableCookies', 'disableBodyPruning', 'disableUrlEncoding', 'disabledSystemHeaders.content-length', 'insecureHTTPParser',
     'protocolVersion', 'tlsPreferServerCiphers', 'tlsDisabledProtocols', 'tlsCipherSelection', 'futureSetting'
   ])
   assert.equal(
@@ -101,18 +101,36 @@ test('resolves folder and collection settings like the Postman SDK', postmanInhe
 /** Return no options for a default request, so its send path does not change. */
 function sentOptions() {
   assert.equal(readProtocolOptions({}), undefined)
-  const defaults = {followRedirects: true, followOriginalHttpMethod: false, disableUrlEncoding: false, strictSSL: false}
+  const defaults = {followRedirects: true, followOriginalHttpMethod: false, strictSSL: false}
   assert.equal(readProtocolOptions(defaults), undefined)
   for (const maxRedirects of [-1, 1.5, '3', null, 1e300]) assert.equal(readProtocolOptions({maxRedirects}), undefined)
   assert.equal(readProtocolOptions({disabledSystemHeaders: {accept: false, 'bad name': true, host: true}}), undefined)
   assert.deepEqual(readProtocolOptions(everySetting), {
     followRedirects: false, maxRedirects: 3, followOriginalHttpMethod: true, followAuthorizationHeader: true,
-    removeRefererHeaderOnRedirect: true, disableUrlEncoding: true, disabledHeaders: ['accept-encoding']
+    removeRefererHeaderOnRedirect: true, disabledHeaders: ['accept-encoding']
   })
   const [invalid] = unappliedSettings({followRedirects: 'no'})
   assert.equal(invalid.reason, 'The value is not valid.')
+  for (const disableUrlEncoding of [true, false]) {
+    const [encoding] = unappliedSettings({disableUrlEncoding})
+    assert.match(encoding.reason, /^The browser always encodes spaces/)
+    assert.equal(readProtocolOptions({disableUrlEncoding}), undefined)
+  }
 }
 test('sends only valid settings that change the default behavior', sentOptions)
+
+/** Use the nearest valid value, so that an invalid one does not hide the value that the request inherits. */
+function invalidValues() {
+  const levels = [
+    {name: 'Folder', settings: {followRedirects: null, maxRedirects: 3, disabledSystemHeaders: 'accept'}},
+    {name: 'API', settings: {followRedirects: false, maxRedirects: 9, disabledSystemHeaders: {accept: true}, custom: 1}}
+  ]
+  const own = {followRedirects: 'no', maxRedirects: -1, custom: null}
+  assert.deepEqual(resolveProtocolSettings(own, levels), {
+    followRedirects: false, maxRedirects: 3, disabledSystemHeaders: {accept: true}, custom: null
+  })
+}
+test('ignores invalid values, so the inherited value applies', invalidValues)
 
 /** Compare settings by value, because extension storage sorts the keys of saved objects. */
 function comparison() {
@@ -130,49 +148,71 @@ function draft(overrides) {
   }
 }
 
-/** Send reserved characters as entered, and leave only the browser's own encoding. */
-function literalQuery() {
+/** Send text as entered, and encode only the characters that would change the query around it. */
+function queryText() {
   const params = [
     {enabled: true, key: 'q', value: '{x}|[1],a:b/@+%2F'},
     {enabled: false, key: 'off', value: '1'},
-    {enabled: true, key: 'key', value: 'first'},
-    {enabled: true, key: 's', value: 'a b"é#'}
+    {enabled: true, key: 'a=b', value: 'c=d&e#100%'},
+    {enabled: true, key: 's', value: ' a b"é\n '},
+    {enabled: true, key: '?t', value: 'end  '}
   ]
-  const authorization = {type: 'api-key', key: 'key', value: 'a+b', location: 'query'}
-  const encoded = buildRequest(draft({params: params.slice(0, 1)}))
-  assert.equal(encoded.url.search, '?q=%7Bx%7D%7C%5B1%5D%2Ca%3Ab%2F%40%2B%252F')
-  const literal = buildRequest(draft({params, authorization, protocol: {disableUrlEncoding: true}}))
-  assert.equal(literal.url.search, '?q={x}|[1],a:b/@+%2F&key=a+b&s=a%20b%22%C3%A9%23')
-  assert.equal(buildRequest(draft({protocol: {disableUrlEncoding: true}})).url.href, 'https://example.com/api')
+  const {url} = buildRequest(draft({params}))
+  assert.equal(url.search, '?q={x}|[1],a:b/@+%2F&a%3Db=c=d%26e%23100%&s=%20a%20b%22%C3%A9%0A%20&?t=end%20%20')
+  assert.equal(buildRequest(draft({})).url.href, 'https://example.com/api')
 }
-test('sends query text as entered when URL encoding is off', literalQuery)
+test('sends query text as entered and encodes only separators', queryText)
 
-/** Keep typed text, percent signs, and variable names in editor rows without decoding them. */
-function literalEditorText() {
+/** Keep typed text and variable names in editor rows, and give the same rows after writing and reading the URL. */
+function editorText() {
   const search = '?a=%2F+b&{{x&y=z}}={{p=q}}=1&flag'
-  assert.deepEqual(readEditorQuery(search, true), [['a', '%2F+b'], ['{{x&y=z}}', '{{p=q}}=1'], ['flag', '']])
-  assert.deepEqual(readEditorQuery('?a=%2F+b', false), [['a', '/ b']])
-  assert.equal(literalEditorParameter('a#b{{c#d}}+%2F'), 'a%23b{{c#d}}+%2F')
+  assert.deepEqual(readEditorQuery(search), [['a', '%2F+b'], ['{{x&y=z}}', '{{p=q}}=1'], ['flag', '']])
+  assert.equal(editorQueryParameter({key: 'k=1', value: 'a#b{{c#d}}+%2F&\t '}), 'k%3D1=a%23b{{c#d}}+%2F%26%09%20')
   const env = {baseNames: ['url'], forks: [{id: '1', name: 'local', variables: [{name: 'url', value: 'https://a.test/?q=%2F+b'}]}]}
   const editor = {...draft({url: '{{url}}'}), authType: 'none', authValues: {}}
-  const literalResult = resolveEditor([env], 'local', editor, true)
-  assert.equal(literalResult.editor.params[0].value, '%2F+b')
-  assert.equal(resolveEditor([env], 'local', editor).editor.params[0].value, '/ b')
+  assert.equal(resolveEditor([env], 'local', editor).editor.params[0].value, '%2F+b')
 }
-test('reads query text literally only when URL encoding is off', literalEditorText)
+test('reads and writes query text without decoding it', editorText)
 
-/** Keep the file's query text in both directions, also when the setting comes from the collection. */
-function literalImport() {
-  const url = {raw: 'https://example.com/?q=%2F+{x}', query: [{key: 'q', value: '%2F+{x}'}]}
-  const {collection} = importFile(collectionFile({disableUrlEncoding: true}, undefined, undefined, url))
-  const {editor} = collection.requests[0].requests[0]
-  assert.equal(editor.params[0].value, '%2F+{x}')
-  assert.equal(exportFile(collection).item[0].item[0].request.url.raw, url.raw)
-  const encoded = importFile(collectionFile({disableUrlEncoding: true}, undefined, {disableUrlEncoding: false}, url)).collection
-  assert.equal(encoded.requests[0].requests[0].editor.params[0].value, '/ {x}')
-  assert.equal(exportFile(encoded).item[0].item[0].request.url.raw, 'https://example.com/?q=%2F%20%7Bx%7D')
+/** Give rows from version 1.2.1, which hold decoded text, the text of their URL. Keep rows that already match it. */
+function savedRows() {
+  const url = '{{base}}/x?a=%2F+b&a=a%2Bb&p=100%25&ref=a%26b+{{ id&x }}&t={x}&n=a%26b&s=a b#end'
+  const params = [
+    {enabled: true, key: 'a', value: 'a+b', description: 'second'},
+    {enabled: true, key: 'a', value: '/ b'},
+    {enabled: false, key: 'p', value: '100%'},
+    {enabled: true, key: 'p', value: '100%'},
+    {enabled: true, key: 'ref', value: 'a&b {{ id&x }}'},
+    {enabled: true, key: 't', value: '{x}'},
+    {enabled: true, key: 'n', value: 'a&b'},
+    {enabled: true, key: 's', value: 'a b'},
+    {enabled: true, key: 'missing', value: '1+1'}
+  ]
+  const editor = {url, params}
+  const before = structuredClone(editor)
+  const restored = withQueryText(editor)
+  assert.deepEqual(restored.params.map(({value}) => value), [
+    'a%2Bb', '%2F+b', '100%', '100%25', 'a%26b+{{ id&x }}', '{x}', 'a&b', 'a b', '1+1'
+  ])
+  assert.equal(restored.params[0].description, 'second')
+  assert.deepEqual(editor, before)
+  assert.deepEqual(withQueryText(restored), restored)
 }
-test('imports and exports query text unchanged when URL encoding is off', literalImport)
+test('restores the query text of saved requests with decoded rows', savedRows)
+
+/** Keep the file's query text in both directions, with and without the setting that BrowserCurl does not apply. */
+function importedText() {
+  const url = {raw: 'https://example.com/?q=%2F+{x}&s=user+name', query: [{key: 'q', value: '%2F+{x}'}, {key: 's', value: 'user+name'}]}
+  for (const settings of [undefined, {disableUrlEncoding: true}, {disableUrlEncoding: false}]) {
+    const {collection} = importFile(collectionFile(settings, undefined, undefined, url))
+    const {editor} = collection.requests[0].requests[0]
+    assert.deepEqual(editor.params.map(({value}) => value), ['%2F+{x}', 'user+name'])
+    const exportedUrl = exportFile(collection).item[0].item[0].request.url
+    assert.equal(exportedUrl.raw, url.raw)
+    assert.deepEqual(exportedUrl.query.map(({value}) => value), ['%2F+{x}', 'user+name'])
+  }
+}
+test('imports and exports query text unchanged', importedText)
 
 /** Leave out the default Content-Type for every body format, but keep one that the user entered. */
 function contentTypeOff() {

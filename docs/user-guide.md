@@ -11,6 +11,23 @@ Select **Clear** to empty the editor and visible response. Saved history and run
 
 A request stops after 30 seconds. browsercurl does not use the cookies of your browser. To send a cookie, add a **Cookie** header.
 
+### Query parameters
+
+The URL field and the **Params** tab show the same parameters. browsercurl sends the text as you enter it, like Postman:
+
+| You enter in **Params** | Sent |
+| --- | --- |
+| `a&b` | `a%26b` |
+| `a%26b` | `a%26b` |
+| `user name` | `user%20name` |
+| `user+name` | `user+name` |
+| `{x}` | `{x}` |
+
+browsercurl encodes only `&`, `#`, line breaks, tabs, and `=` in a parameter name. The browser encodes spaces, quotes, `<`, `>`, and letters such as é.
+To send the text `%26` itself, enter `%2526`.
+
+An API key that you add to the query in the **Authorization** tab is always encoded completely.
+
 ### Request body
 
 In the **Body** tab, choose one of these formats:
@@ -40,7 +57,6 @@ Select the sliders icon at the right end of the tabs to open the **Settings** ta
 - **Keep the original method:** Repeat the method and body after a redirect. By default, a POST becomes a GET after a 301, 302, or 303 redirect.
 - **Keep authorization on another host:** Send the Authorization header again after a redirect to another host, port, or protocol. This can expose your token to another server.
 - **Remove the referrer on redirect:** Send your Referer header only with the first request.
-- **Encode the URL:** Turn this off to send query parameters as you enter them. The browser still encodes the path, spaces, quotes, and letters such as é.
 - **Turn off automatic headers:** Select headers that the browser must not send. A value that you enter in the **Headers** tab is still sent. Host, Connection, Content-Length, Cache-Control, and Pragma always stay.
 
 Select **Save** to keep the settings in the collection. These settings are different from the extension settings behind the gear button.

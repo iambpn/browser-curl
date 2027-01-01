@@ -487,48 +487,72 @@ async function automaticHeaders({extension, api}) {
 }
 test('removes the selected automatic headers from every request and keeps entered headers', automaticHeaders)
 
-/** Compare the raw request target at the server with URL encoding on and off. */
-async function urlEncoding({extension, api}) {
-  const panel = await extension.openPanel()
+/** Compare the raw request target at the server with the text in the Params tab and the URL field, also after a restart. */
+async function queryText({extension, api}) {
+  let panel = await extension.openPanel()
   await fill(panel, '#request-url', `${api.origin}/echo`)
-  await addEntry(panel, 'params', 'q', '{x}|[1],a:b/@')
-  await expectValue(panel, '#request-url', `${api.origin}/echo?q=%7Bx%7D%7C%5B1%5D%2Ca%3Ab%2F%40`)
+  await addEntry(panel, 'params', 'q', '{x}|[1],a:b/@+%26')
+  await addEntry(panel, 'params', 's', 'a&b#c 100%')
+  const address = `${api.origin}/echo?q={x}|[1],a:b/@+%26&s=a%26b%23c 100%`
+  await expectValue(panel, '#request-url', address)
   await send(panel)
-  await choose(panel, '#url-encoding', 'true')
-  await expectValue(panel, '#request-url', `${api.origin}/echo?q={x}|[1],a:b/@`)
+  const sent = '/echo?q={x}|[1],a:b/@+%26&s=a%26b%23c%20100%'
+  expect(takeRequests(api)[0].url).toBe(sent)
+  await savedWorkspaceWith(panel, 'url', address)
+  await extension.restart()
+  panel = await extension.openPanel()
+  await expectValue(panel, '#request-url', address)
+  await expect(panel.locator('#params-rows [data-field="value"]').last()).toHaveValue('a&b#c 100%')
   await send(panel)
+  expect(takeRequests(api)[0].url).toBe(sent)
+
   await fill(panel, '#request-url', `${api.origin}/echo?q=%2F+a%zz&s=a b"é'`)
   await click(panel, '#params-tab')
   await expect(panel.locator('#params-rows [data-field="value"]').first()).toHaveValue('%2F+a%zz')
-  await send(panel)
-  expect(takeRequests(api).map(({url}) => url)).toEqual([
-    '/echo?q=%7Bx%7D%7C%5B1%5D%2Ca%3Ab%2F%40', '/echo?q={x}|[1],a:b/@', '/echo?q=%2F+a%zz&s=a%20b%22%C3%A9%27'
-  ])
   await click(panel, '#auth-tab')
   await panel.locator('#auth-type').selectOption('api-key')
   await fill(panel, '#api-key-name', 'key')
-  await fill(panel, '#api-key-value', 'a:b')
+  await fill(panel, '#api-key-value', 'a+b')
   await panel.locator('#api-key-location').selectOption('query')
-  await fill(panel, '#request-url', `${api.origin}/echo?q={x}`)
   await send(panel)
-  expect(takeRequests(api)[0].url).toBe('/echo?q={x}&key=a:b')
+  expect(takeRequests(api)[0].url).toBe('/echo?q=%2F+a%zz&s=a%20b%22%C3%A9%27&key=a%2Bb')
 }
-test('sends query text as entered when URL encoding is off', urlEncoding)
+test('sends query text as entered and encodes only separators', queryText)
+
+/** Send a draft from version 1.2.1 with the same query as before, although its rows hold decoded text. */
+async function earlierDraft({extension, api}) {
+  let panel = await extension.openPanel()
+  await fill(panel, '#request-url', `${api.origin}/echo?q=a%2Bb&p=100%25`)
+  const {draft} = await savedWorkspaceWith(panel, 'url', `${api.origin}/echo?q=a%2Bb&p=100%25`)
+  draft.editor.params = [{enabled: true, key: 'q', value: 'a+b'}, {enabled: true, key: 'p', value: '100%'}]
+  await panel.evaluate((workspace) => chrome.storage.local.set({'browsercurl.workspace': workspace}), {draft})
+  await extension.restart()
+  panel = await extension.openPanel()
+  await expect(panel.locator('#params-rows [data-field="value"]').first()).toHaveValue('a%2Bb')
+  await addEntry(panel, 'params', 'more', '1')
+  await send(panel)
+  expect(takeRequests(api)[0].url).toBe('/echo?q=a%2Bb&p=100%25&more=1')
+}
+test('keeps the query of a draft from an earlier version', earlierDraft)
 
 /** Apply folder and collection settings to a saved request, and let the request override each one. */
 async function inheritedSettings({extension, api}) {
   const panel = await extension.openPanel()
   await importCollection(panel, {
     info: {name: 'Parent API', schema},
-    protocolProfileBehavior: {followRedirects: false, disableUrlEncoding: true, disabledSystemHeaders: {accept: true}},
+    protocolProfileBehavior: {followRedirects: false, maxRedirects: 3, disabledSystemHeaders: {accept: true}},
     item: [{
       name: 'Folder', protocolProfileBehavior: {disabledSystemHeaders: {'accept-language': true}},
-      item: [{name: 'Child', request: {method: 'GET', url: redirectUrl(api, '/echo').replace('302', '302&q={x}')}}]
+      item: [{name: 'Child', protocolProfileBehavior: {followRedirects: 'no', maxRedirects: -1}, request: {method: 'GET', url: redirectUrl(api, '/echo').replace('302', '302&q={x}')}}]
     }]
   })
-  await expect(panel.locator('#collection-import-warnings li')).toHaveCount(0)
+  await expect(panel.locator('#collection-import-warnings li')).toHaveCount(2)
   await click(panel, '[data-open-collection-request]')
   await click(panel, '#protocol-tab')
+  await expect(panel.locator('#follow-redirects option').first()).toHaveText('Inherited: Off')
+  await expectText(panel, '[data-setting-source="followRedirects"]', 'Set by “Parent API”.')
+  await expect(panel.locator('#max-redirects')).toHaveAttribute('placeholder', 'Inherited: 3')
+  await expect(panel.locator('#unapplied-settings-list')).toContainText('followRedirects: "no"')
   await expectText(panel, '[data-setting-source="disabledSystemHeaders"]', 'Set by “Folder”.')
   await send(panel)
   const [inherited, ...others] = takeRequests(api)
@@ -545,8 +569,9 @@ async function inheritedSettings({extension, api}) {
   expect([overridden[1].headers.accept, overridden[1].headers['accept-language']]).toEqual([undefined, undefined])
   await click(panel, '#inherit-automatic-headers')
   await expect(panel.locator('#automatic-headers input[value="accept"]')).not.toBeChecked()
+  await expect(panel.locator('#automatic-headers input[value="accept"]')).toBeFocused()
   const {draft} = await savedWorkspaceWith(panel, 'name', 'Child')
-  expect(draft.editor.protocolSettings).toEqual({followRedirects: true})
+  expect(draft.editor.protocolSettings).toEqual({followRedirects: true, maxRedirects: -1})
 
   await click(panel, '#clear-request')
   await click(panel, '#show-history')

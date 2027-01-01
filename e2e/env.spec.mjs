@@ -137,9 +137,9 @@ test('query parameters typed in a base URL template resolve and survive reopenin
   expect((await echoedRequest(panel)).url).toBe('/echo?item=42&item=second&literal=a%26b')
   await expect(panel.locator('#request-url')).toHaveValue(url)
   await addEntry(panel, 'params', '{{ id }}', 'a&b {{id}}')
-  await expect(panel.locator('#request-url')).toHaveValue(`${url.replace('#details', '')}&{{ id }}=a%26b+{{id}}#details`)
+  await expect(panel.locator('#request-url')).toHaveValue(`${url.replace('#details', '')}&{{ id }}=a%26b {{id}}#details`)
   await send(panel)
-  expect((await echoedRequest(panel)).url).toBe('/echo?item=42&item=second&literal=a%26b&42=a%26b+42')
+  expect((await echoedRequest(panel)).url).toBe('/echo?item=42&item=second&literal=a%26b&42=a%26b%2042')
   await capture(panel, 'env-template-url-query')
 })
 
