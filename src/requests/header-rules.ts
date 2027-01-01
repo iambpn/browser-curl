@@ -47,6 +47,11 @@ interface WebRequestHeader {
   value?: string
 }
 
+/** One response header in a webRequest event. A value that is not UTF-8 arrives as bytes in binaryValue. */
+interface WebResponseHeader extends WebRequestHeader {
+  binaryValue?: ArrayBuffer | number[]
+}
+
 /** The URL patterns that the webRequest listeners watch. The host permissions cover the same sites. */
 const WEB_REQUEST_URLS = ['http://*/*', 'https://*/*']
 
@@ -75,6 +80,32 @@ function toHeaderPairs(headers: WebRequestHeader[] = []): HeaderPair[] {
   return pairs
 }
 
+/** Write each byte outside ASCII as a percent code, as browsers do for the address of a redirect. */
+function percentEncodeBytes(bytes: Iterable<number>): string {
+  let text = ''
+  for (const byte of bytes) {
+    text += byte < 0x80 ? String.fromCharCode(byte) : `%${byte.toString(16).toUpperCase()}`
+  }
+  return text
+}
+
+/** Return the text of a Location header, or undefined when the browser reports no value. */
+type LocationReader = (header: WebResponseHeader) => string | undefined
+
+/** Read a Location header in Chromium, which reports UTF-8 as text and any other encoding as bytes. */
+function chromiumLocation({value, binaryValue}: WebResponseHeader): string | undefined {
+  if (value !== undefined || !binaryValue) return value
+  const bytes = new Uint8Array(binaryValue)
+  return percentEncodeBytes(bytes)
+}
+
+/** Read a Location header in Firefox, which reports each byte as one character. */
+function firefoxLocation({value}: WebResponseHeader): string | undefined {
+  if (value === undefined) return undefined
+  const bytes = Array.from(value, (character) => character.charCodeAt(0))
+  return percentEncodeBytes(bytes)
+}
+
 /** Read the reason text from a status line, such as Found from HTTP/1.1 302 Found. */
 function statusLineText(statusLine: string | undefined): string {
   const match = statusLine?.match(/^\S+ \d+ ?(.*)$/)
@@ -85,18 +116,20 @@ function statusLineText(statusLine: string | undefined): string {
 interface ResponseHeaderDetails {
   statusCode: number
   statusLine?: string
-  responseHeaders?: WebRequestHeader[]
+  responseHeaders?: WebResponseHeader[]
 }
 
 /** Describe a response from the server. Only a redirect status with a Location header sets location. */
-function serverResponse(details: ResponseHeaderDetails): ReportedResponse {
+function serverResponse(details: ResponseHeaderDetails, readLocation: LocationReader): ReportedResponse {
   const status = details.statusCode
   const headers = toHeaderPairs(details.responseHeaders)
   const response: ReportedResponse = {
     status, statusText: statusLineText(details.statusLine), headers, isInternal: false
   }
-  const locationHeader = headers.find(([name]) => name === 'location')
-  if (locationHeader && isRedirectStatus(status)) response.location = locationHeader[1]
+  if (!isRedirectStatus(status)) return response
+  const locationHeader = details.responseHeaders?.find(({name}) => name.toLowerCase() === 'location')
+  const location = locationHeader && readLocation(locationHeader)
+  if (location !== undefined) response.location = location
   return response
 }
 
@@ -168,7 +201,8 @@ export function createChromiumHeaderRuleRunner(): HeaderRuleRunner {
 
   /** Pass a response from the server to the linked request. */
   function recordChromiumResponse(details: chrome.webRequest.WebResponseHeadersDetails): void {
-    pendingByRequestId.get(details.requestId)?.recordResponse?.(serverResponse(details))
+    const response = serverResponse(details, chromiumLocation)
+    pendingByRequestId.get(details.requestId)?.recordResponse?.(response)
   }
 
   /**
@@ -362,7 +396,9 @@ export function createFirefoxHeaderRuleRunner(): HeaderRuleRunner {
   /** Pass a response from the server to the request that the marker identified. */
   function recordFirefoxResponse(details: FirefoxResponseDetails): void {
     const marker = markersByRequestId.get(details.requestId)
-    if (marker !== undefined) pendingRequests.get(marker)?.recordResponse?.(serverResponse(details))
+    if (marker === undefined) return
+    const response = serverResponse(details, firefoxLocation)
+    pendingRequests.get(marker)?.recordResponse?.(response)
   }
 
   /** Tell the request that the marker identified that it failed. */

@@ -223,7 +223,7 @@ test('query strings introduced by URL values become params without resolving ins
   const result = resolveEditor([valuesEnv({fullUrl: 'https://example.com/echo?foo=bar&foo=a%26b&literal={{other}}'})], 'local', editor)
   assert.deepEqual(result.editor.params, [
     {enabled: true, key: 'foo', value: 'bar'},
-    {enabled: true, key: 'foo', value: 'a&b'},
+    {enabled: true, key: 'foo', value: 'a%26b'},
     {enabled: true, key: 'literal', value: '{{other}}'}
   ])
   assert.deepEqual(editor.params, [])

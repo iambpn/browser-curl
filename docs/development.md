@@ -148,7 +148,7 @@ src/
   requests/      Request building, cURL parsing, messaging, and HTTP execution
   responses/     Response formatting and saved panel height
   settings/      Response size settings and validation
-  shared/        Storage areas, messages to the background, and private window checks
+  shared/        Storage areas, messages to the background, private window checks, and JSON colors
   sidebar/       Sidebar markup, styles, startup, and feature coordination
 ```
 

@@ -7,7 +7,8 @@ import type {HeaderRuleRunner, SentHeadersRecorder} from './header-rules'
 import {HTTP_REQUEST_PORT, REQUEST_TIMEOUT_MS} from './http-messages.ts'
 import {createSavedRequest, deleteSavedRequest, finishSavedRequest} from '../history/request-store.ts'
 import {
-  DEFAULT_REDIRECT_LIMIT, nextRedirectHop, redirectAddress, requestableRedirect, withheldCredentials, withheldHeaders
+  DEFAULT_REDIRECT_LIMIT, isSameServer, nextRedirectHop, redirectAddress, requestableRedirect, withheldCredentials,
+  withheldHeaders
 } from './redirects.ts'
 import type {RedirectHop, ReportedResponse} from './redirects'
 import {withSavedCookies} from '../cookies/cookie-header.ts'
@@ -93,6 +94,8 @@ interface SendContext {
   disabledHeaders: string[]
   /** The saved cookies to send and to update. Missing when the request leaves them alone. */
   cookieJar?: CookieJar
+  /** Collects the credential headers that redirects leave out. The caller reads the list after a failure too. */
+  withheld: WithheldHeaders[]
 }
 
 /**
@@ -109,7 +112,6 @@ interface HopResult {
 interface ChainResult extends HopResult {
   url: string
   redirectTarget?: string
-  withheld: WithheldHeaders[]
   redirectCookies: RedirectCookies[]
   cookieProblem?: CookieProblem
 }
@@ -240,7 +242,7 @@ function redirectLimitMessage(limit: number, target: string): string {
 /**
  * Send a request and each redirect that follows it, by the protocol settings of the request.
  * The signal covers the whole chain. A redirect that the browser makes itself, such as an upgrade to https,
- * reaches no server, so it does not count and keeps every header on the same host.
+ * reaches no server. It keeps the request unchanged on the same server, and it does not count toward maxRedirects.
  * The cookies of each response are saved before the next request, so that request can send them.
  */
 async function sendRedirectChain(
@@ -252,15 +254,15 @@ async function sendRedirectChain(
   const limit = options.maxRedirects ?? DEFAULT_REDIRECT_LIMIT
   let hop = firstHop
   let redirectCount = 0
+  let internalRedirectCount = 0
   let startedAt: number | undefined
   let cookieProblem: CookieProblem | undefined
-  const withheld: WithheldHeaders[] = []
   const redirectCookies: RedirectCookies[] = []
 
   /** Prepare the request to a redirect target, and record the credentials that it leaves out. */
   function followTo(url: URL, status: number): RedirectHop {
     const names = withheldCredentials(hop.url, url, hop.headers, options, request.credentialHeaders)
-    withheld.push(...withheldHeaders(names, url))
+    context.withheld.push(...withheldHeaders(names, url))
     return nextRedirectHop(hop, url, status, options, names)
   }
 
@@ -277,15 +279,18 @@ async function sendRedirectChain(
     const {response, reported} = result
     const problem = await saveHopCookies(hop.url, reported, context)
     cookieProblem ??= problem
-    const chainEnd = {response, reported, startedAt, withheld, redirectCookies, cookieProblem}
+    const chainEnd = {response, reported, startedAt, redirectCookies, cookieProblem}
     if (reported?.location === undefined) return {...chainEnd, url: response?.url || hop.url.href}
 
     const {status, location, isInternal} = reported
     const target = redirectAddress(hop.url, location)
     if (isInternal) {
+      if (internalRedirectCount >= DEFAULT_REDIRECT_LIMIT) {
+        throw new Error(redirectLimitMessage(DEFAULT_REDIRECT_LIMIT, target))
+      }
+      internalRedirectCount += 1
       const url = requestableRedirect(target)
-      const isSameHost = url.hostname === hop.url.hostname
-      hop = isSameHost ? {...hop, url} : followTo(url, status)
+      hop = isSameServer(hop.url, url) ? {...hop, url} : followTo(url, status)
       continue
     }
     if (options.followRedirects === false) return {...chainEnd, url: hop.url.href, redirectTarget: target}
@@ -340,7 +345,7 @@ async function sendHttpRequest(
   else if (!response) payload.isRedirectWithoutTarget = true
   if (result.redirectCookies.length) payload.redirectCookies = result.redirectCookies
   if (result.cookieProblem) payload.cookieProblem = result.cookieProblem
-  if (result.withheld.length) payload.withheldHeaders = result.withheld
+  if (context.withheld.length) payload.withheldHeaders = context.withheld
   return payload
 }
 
@@ -506,6 +511,7 @@ export function createHttpRequestHandlers(
         sentHeaders ??= headers
       }
 
+      const withheld: WithheldHeaders[] = []
       const timeout = setTimeout(abortTimedOutRequest, REQUEST_TIMEOUT_MS)
       const keepAlive = setInterval(keepRequestAlive, 10000)
       let result: HttpResultMessage
@@ -515,7 +521,8 @@ export function createHttpRequestHandlers(
           signal: controller.signal,
           runWithHeaderRules,
           recordSentHeaders,
-          disabledHeaders: protocol?.disabledHeaders ?? []
+          disabledHeaders: protocol?.disabledHeaders ?? [],
+          withheld
         }
         if (!protocol?.disableCookies) context.cookieJar = isPrivate ? cookieJars.private : cookieJars.normal
         const response = await sendHttpRequest(message.request, context, maxResponseBytes, multipart)
@@ -524,6 +531,7 @@ export function createHttpRequestHandlers(
         let errorMessage = describeFailure(error, message.request.url, timedOut)
         if (controller.signal.aborted && !timedOut) errorMessage = 'Request canceled.'
         result = {type: 'error', message: errorMessage}
+        if (withheld.length) result.withheldHeaders = withheld
       } finally {
         clearTimeout(timeout)
         clearInterval(keepAlive)

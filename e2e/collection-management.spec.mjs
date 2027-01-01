@@ -1,7 +1,7 @@
 /** Organize saved requests through the real collections panel and extension storage. */
 import {appendFile} from 'node:fs/promises'
 import {test, expect} from './fixtures.mjs'
-import {click, fill, expectHidden, expectText, expectValue, savedWorkspaceWith, storedCollections, storedWorkspace, folderOption} from './panel-helpers.mjs'
+import {click, fill, expectHidden, expectText, expectValue, savedWorkspaceWith, storedCollections, storedWorkspace, folderOption, openCollections, rowAction} from './panel-helpers.mjs'
 
 async function proof(panel, name) {
   if (process.env.FACTORY_EVIDENCE !== '1') return
@@ -35,7 +35,7 @@ async function saveIn(panel, name, destination, evidenceName) {
 /** Verify collection and folder choices preserve tree order, shared icons, and saved requests after restart. */
 async function nestedFolderDestinations({extension, api}) {
   let panel = await extension.openPanel()
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await expect(panel.locator('#collections-empty')).toContainText('New collection')
   await proof(panel, 'new-collection-empty-panel')
   await create(panel, 'API')
@@ -46,13 +46,13 @@ async function nestedFolderDestinations({extension, api}) {
   await saveIn(panel, 'Nested request', folderOption('Outer', 'Inner'))
   await saveIn(panel, 'Root request', '\u{1F4DA} API')
   await saveIn(panel, 'Outer request', folderOption('Outer'))
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await create(panel, 'Last folder', 'API')
   await click(panel, '#close-collections')
   await saveIn(panel, 'Last request', '\u{1F4DA} API')
   await extension.restart()
   panel = await extension.openPanel()
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await panel.setViewportSize({width: 380, height: 820})
   await expect(panel.locator('[data-item-name]')).toHaveText(['API', 'Outer', 'Inner', 'Nested request', 'Outer request', 'Root request', 'Last folder', 'Last request'])
   const positions = await panel.locator('[data-item-name]').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().left))
@@ -83,7 +83,7 @@ async function nestedFolderDestinations({extension, api}) {
 test('creates nested folders, saves inside them, preserves order and depth after restart, and expands and collapses', nestedFolderDestinations)
 
 async function rename(panel, oldName, newName, key = 'Enter') {
-  await row(panel, oldName).getByRole('button', {name: 'Rename', exact: true}).click()
+  await rowAction(row(panel, oldName), 'Rename')
   const input = row(panel, oldName).getByRole('textbox', {name: 'Name'})
   await input.fill(newName)
   await proof(panel, 'inline-name-editing')
@@ -92,13 +92,13 @@ async function rename(panel, oldName, newName, key = 'Enter') {
 
 test('renames collections, folders and requests inline, rejects empty names, and cancels with Escape', async ({extension, api}) => {
   const panel = await extension.openPanel()
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await create(panel, 'API')
   await create(panel, 'Folder', 'API')
   await click(panel, '#close-collections')
   await fill(panel, '#request-url', `${api.origin}/echo`)
   await saveIn(panel, 'Request', folderOption('Folder'))
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   for (const [oldName, newName] of [['API', 'Renamed API'], ['Folder', 'Renamed folder'], ['Request', 'Renamed request']]) {
     await rename(panel, oldName, newName)
     await expect(row(panel, newName)).toBeVisible()
@@ -114,13 +114,13 @@ test('renames collections, folders and requests inline, rejects empty names, and
   await proof(panel, 'inline-renames-and-empty-name-rejected')
   await extension.restart()
   const restored = await extension.openPanel()
-  await click(restored, '#show-collections')
+  await openCollections(restored)
   await expect(restored.locator('[data-item-name]')).toHaveText(['Renamed API', 'Renamed folder', 'Renamed request'])
 })
 
 test('renames the linked nested request from the editor heading when Save is selected', async ({extension, api}) => {
   const panel = await extension.openPanel()
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await create(panel, 'API')
   await create(panel, 'Folder', 'API')
   await click(panel, '#close-collections')
@@ -131,7 +131,7 @@ test('renames the linked nested request from the editor heading when Save is sel
   await panel.keyboard.press('Enter')
   await click(panel, '#save-request')
   await expectText(panel, '#collection-save-status', 'Request saved to collection.')
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await expect(row(panel, 'Heading name')).toBeVisible()
   await proof(panel, 'editor-heading-rename-saved-in-tree')
   const saved = await panel.evaluate(storedCollections)
@@ -142,7 +142,7 @@ test('renames the linked nested request from the editor heading when Save is sel
 async function deleteDestinationItems({extension, api}) {
   const panel = await extension.openPanel()
   panel.on('dialog', () => { throw new Error('Browser dialogs must never be used for collections') })
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await create(panel, 'API')
   await create(panel, 'Outer', 'API')
   await create(panel, 'Inner', 'Outer')
@@ -152,28 +152,27 @@ async function deleteDestinationItems({extension, api}) {
   await fill(panel, '#request-url', `${api.origin}/echo`)
   await saveIn(panel, 'Keep until confirmed', folderOption('Outer', 'Inner'))
   await saveIn(panel, 'Delete immediately', '\u{1F4DA} API')
-  await click(panel, '#show-collections')
-  await expect(row(panel, 'Delete immediately').getByRole('button', {name: 'Delete', exact: true})).toBeVisible()
-  await row(panel, 'Delete immediately').getByRole('button', {name: 'Delete', exact: true}).click()
+  await openCollections(panel)
+  await rowAction(row(panel, 'Delete immediately'), 'Delete')
   await expect(row(panel, 'Delete immediately')).toHaveCount(0)
   await expectHidden(panel, '#collection-delete-warning')
   await proof(panel, 'request-deleted-without-confirmation')
-  await row(panel, 'Outer').getByRole('button', {name: 'Delete', exact: true}).click()
+  await rowAction(row(panel, 'Outer'), 'Delete')
   await expect(panel.locator('#collection-delete-warning')).toContainText('Outer')
   await proof(panel, 'folder-delete-confirmation')
   await click(panel, '#cancel-collection-delete')
   await expect(row(panel, 'Keep until confirmed')).toBeVisible()
   expect((await panel.evaluate(storedCollections)).collections.find(c => c.name === 'API').requests[0].requests[0].requests).toHaveLength(1)
   await proof(panel, 'cancel-folder-delete-keeps-contents')
-  await row(panel, 'Outer').getByRole('button', {name: 'Delete', exact: true}).click()
+  await rowAction(row(panel, 'Outer'), 'Delete')
   await click(panel, '#confirm-collection-delete')
   await expect(row(panel, 'Outer')).toHaveCount(0)
   await expect(row(panel, 'Keep until confirmed')).toHaveCount(0)
   expect((await panel.evaluate(storedCollections)).collections.find(c => c.name === 'API').requests.map(item => item.name)).toEqual(['Empty folder'])
-  await row(panel, 'Empty folder').getByRole('button', {name: 'Delete', exact: true}).click()
+  await rowAction(row(panel, 'Empty folder'), 'Delete')
   await expect(row(panel, 'Empty folder')).toHaveCount(0)
   await expectHidden(panel, '#collection-delete-warning')
-  await row(panel, 'Empty collection').getByRole('button', {name: 'Delete', exact: true}).click()
+  await rowAction(row(panel, 'Empty collection'), 'Delete')
   await expect(row(panel, 'Empty collection')).toHaveCount(0)
   await expectHidden(panel, '#collection-delete-warning')
   const remaining = await panel.evaluate(storedCollections)
@@ -196,9 +195,8 @@ test('deleting the displayed request keeps all editor values and makes Save open
   await click(panel, '#confirm-save-as')
   await expectHidden(panel, '#save-as-dialog')
   const before = await savedWorkspaceWith(panel, 'name', 'Displayed request')
-  await click(panel, '#show-collections')
-  await expect(row(panel, 'Displayed request').getByRole('button', {name: 'Delete', exact: true})).toBeVisible()
-  await row(panel, 'Displayed request').getByRole('button', {name: 'Delete', exact: true}).click()
+  await openCollections(panel)
+  await rowAction(row(panel, 'Displayed request'), 'Delete')
   await expect(row(panel, 'Displayed request')).toHaveCount(0)
   await click(panel, '#close-collections')
   await expectValue(panel, '#request-url', `${api.origin}/echo?kept=yes`)
@@ -215,19 +213,19 @@ test('deleting the displayed request keeps all editor values and makes Save open
 
 test('confirms deletion of a collection with content and removes its entire saved tree', async ({extension, api}) => {
   const panel = await extension.openPanel()
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await create(panel, 'API')
   await create(panel, 'Folder', 'API')
   await click(panel, '#close-collections')
   await fill(panel, '#request-url', `${api.origin}/echo`)
   await saveIn(panel, 'Nested request', folderOption('Folder'))
-  await click(panel, '#show-collections')
-  await row(panel, 'API').getByRole('button', {name: 'Delete', exact: true}).click()
+  await openCollections(panel)
+  await rowAction(row(panel, 'API'), 'Delete')
   await expect(panel.locator('#collection-delete-warning')).toContainText('API')
   await proof(panel, 'collection-delete-confirmation')
   await click(panel, '#cancel-collection-delete')
   await expect(row(panel, 'Nested request')).toBeVisible()
-  await row(panel, 'API').getByRole('button', {name: 'Delete', exact: true}).click()
+  await rowAction(row(panel, 'API'), 'Delete')
   await click(panel, '#confirm-collection-delete')
   await expect(row(panel, 'API')).toHaveCount(0)
   expect(await panel.evaluate(storedCollections)).toEqual({index: [], collections: []})
@@ -240,7 +238,7 @@ test('confirms deletion of a collection with content and removes its entire save
 for (const populated of [false, true]) {
   test(`retries collection deletion after its data is removed but its index write fails (${populated ? 'populated' : 'empty'})`, async ({extension}) => {
     let panel = await extension.openPanel()
-    await click(panel, '#show-collections')
+    await openCollections(panel)
     await create(panel, 'Keep')
     await create(panel, 'Delete me')
     if (populated) await create(panel, 'Nested folder', 'Delete me')
@@ -255,7 +253,7 @@ for (const populated of [false, true]) {
         throw new Error('Storage write failed')
       }
     })
-    await row(panel, 'Delete me').getByRole('button', {name: 'Delete', exact: true}).click()
+    await rowAction(row(panel, 'Delete me'), 'Delete')
     if (populated) await click(panel, '#confirm-collection-delete')
     await expect.poll(async () => {
       const saved = await panel.evaluate(storedCollections)
@@ -276,7 +274,7 @@ for (const populated of [false, true]) {
     await proof(panel, `collection-delete-${populated ? 'populated' : 'empty'}-recovered`)
     await extension.restart()
     panel = await extension.openPanel()
-    await click(panel, '#show-collections')
+    await openCollections(panel)
     expect(await panel.evaluate(storedCollections)).toEqual({
       index: before.index.filter(({id}) => id !== deletedId), collections: remaining
     })
@@ -287,7 +285,7 @@ for (const populated of [false, true]) {
 /** Keep a selected destination current across folder edits in another panel. */
 async function refreshFolderDestinations({extension, api}) {
   const first = await extension.openPanel()
-  await click(first, '#show-collections')
+  await openCollections(first)
   await create(first, 'API')
   const second = await extension.openPanel()
   await fill(second, '#request-url', `${api.origin}/echo`)
@@ -301,9 +299,9 @@ async function refreshFolderDestinations({extension, api}) {
   await expect(second.locator('#save-collection option')).toHaveText(['\u{1F4DA} API', folderOption('Renamed folder'), '\uff0b New collection'])
   await expect(second.locator('#save-collection')).toHaveValue(selected)
   await click(second, '#cancel-save-as')
-  await click(second, '#show-collections')
+  await openCollections(second)
   await expect(row(second, 'Renamed folder')).toBeVisible()
-  await row(first, 'Renamed folder').getByRole('button', {name: 'Delete', exact: true}).click()
+  await rowAction(row(first, 'Renamed folder'), 'Delete')
   await expect(row(second, 'Renamed folder')).toHaveCount(0)
   await proof(second, 'folder-changes-update-another-panel')
 }
@@ -312,7 +310,7 @@ test('keeps another panel and its folder picker current after creating, renaming
 test('keeps names and controls usable through fourteen folder levels in a narrow panel', async ({extension, api}) => {
   let panel = await extension.openPanel()
   await panel.setViewportSize({width: 380, height: 820})
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await create(panel, 'Deep API')
   let parent = 'Deep API'
   const path = []
@@ -328,7 +326,7 @@ test('keeps names and controls usable through fourteen folder levels in a narrow
   await extension.restart()
   panel = await extension.openPanel()
   await panel.setViewportSize({width: 380, height: 820})
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await expect(panel.locator('[data-item-name]')).toHaveCount(16)
   const widths = await panel.locator('.collection-row').evaluateAll(rows => rows.map(row => ({
     name: row.querySelector('[data-item-name]').getBoundingClientRect().width,
@@ -352,17 +350,17 @@ test('keeps names and controls usable through fourteen folder levels in a narrow
 
 test('preserves inline rename text, selection and focus while another panel refreshes the tree', async ({extension, api}) => {
   const first = await extension.openPanel()
-  await click(first, '#show-collections')
+  await openCollections(first)
   await create(first, 'API')
   await create(first, 'Folder', 'API')
   await click(first, '#close-collections')
   await fill(first, '#request-url', `${api.origin}/echo`)
   await saveIn(first, 'Request', folderOption('Folder'))
-  await click(first, '#show-collections')
+  await openCollections(first)
   const second = await extension.openPanel()
-  await click(second, '#show-collections')
+  await openCollections(second)
   for (const [index, name] of ['API', 'Folder', 'Request'].entries()) {
-    await row(first, name).getByRole('button', {name: 'Rename', exact: true}).click()
+    await rowAction(row(first, name), 'Rename')
     const input = first.getByRole('textbox', {name: 'Name', exact: true})
     await input.fill(`Edited ${name}`)
     await input.evaluate(node => node.setSelectionRange(1, 4, 'backward'))

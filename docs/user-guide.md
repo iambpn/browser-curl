@@ -11,15 +11,32 @@ Select **Clear** to empty the editor and visible response. Saved history and run
 
 A request stops after 30 seconds. browsercurl does not use the cookies of your browser. It keeps its own, see [Cookies](#cookies).
 
+### Query parameters
+
+The URL field and the **Params** tab show the same parameters. browsercurl sends the text as you enter it, like Postman:
+
+| You enter in **Params** | Sent |
+| --- | --- |
+| `a&b` | `a%26b` |
+| `a%26b` | `a%26b` |
+| `user name` | `user%20name` |
+| `user+name` | `user+name` |
+| `{x}` | `{x}` |
+
+browsercurl encodes only `&`, `#`, line breaks, tabs, and `=` in a parameter name. The browser encodes spaces, quotes, `<`, `>`, and letters such as é.
+To send the text `%26` itself, enter `%2526`.
+
+An API key that you add to the query in the **Authorization** tab is always encoded completely.
+
 ### Request body
 
 In the **Body** tab, choose one of these formats:
 
-- **JSON** or **Text:** Enter the body in the editor.
+- **JSON** or **Text:** Enter the body in the editor. The editor shows JSON in colors, up to 30,000 characters.
 - **URL-encoded:** Add a row for each form field.
-- **Form-data:** Add a row for each form field. Set a row to **File** to upload one or more files.
+- **Form-data:** Add a row for each form field. To upload one or more files, select **File** in the **Type** column.
 
-GET and HEAD requests do not send a body.
+GET and HEAD requests do not send a body, so the **Body** tab hides the editor for these methods. Your body returns when you select another method.
 A Content-Type in the **Headers** tab overrides the default value for each format except **Form-data**. For **Form-data**, browsercurl always sets the Content-Type.
 
 browsercurl remembers only the names of the selected files. When you reopen a request, select the files again before you send it.
@@ -33,14 +50,13 @@ Enter an API key in this tab, not in the **Headers** tab. browsercurl then does 
 
 ### Request settings
 
-Open the **Settings** tab to change how one request is sent:
+Select the sliders icon at the right end of the tabs to open the **Settings** tab. There you can change how one request is sent:
 
 - **Follow redirects:** Turn this off to stop at a redirect and see its status and target address.
 - **Maximum redirects:** Set how many redirects to follow before the request stops with a message. The default is 20.
 - **Keep the original method:** Repeat the method and body after a redirect. By default, a POST becomes a GET after a 301, 302, or 303 redirect.
 - **Keep authorization on another host:** Send the Authorization header again after a redirect to another host, port, or protocol. This can expose your token to another server.
 - **Remove the referrer on redirect:** Send your Referer header only with the first request.
-- **Encode the URL:** Turn this off to send query parameters as you enter them. The browser still encodes the path, spaces, quotes, and letters such as é.
 - **Use saved cookies:** Turn this off to send no saved cookies and to save no cookies from the response. A Cookie header that you enter is still sent.
 - **Turn off automatic headers:** Select headers that the browser must not send. A value that you enter in the **Headers** tab is still sent. Host, Connection, Content-Length, Cache-Control, and Pragma always stay.
 
@@ -60,10 +76,11 @@ A server can redirect your request to another server. browsercurl then removes t
 | Authorization | Sent, if the protocol stays the same | Not sent, unless **Keep authorization on another host** is on |
 | Referer | Changes to the previous address | Changes to the previous address without its query |
 | User-Agent | Sent | Sent |
-| Origin, DNT, Date, Accept-Charset, and `Sec-` headers | Sent | Not always sent |
 | All other headers | Sent | Sent |
 
-A redirect from `https` to `http` counts as another host. A note in the response names the login headers that were not sent.
+A redirect from `https` to `http` counts as another host. If a later redirect returns to the first server, the removed headers stay away.
+
+A note in the response names the login headers that were not sent. The note also appears if the request fails after the redirect.
 browsercurl still sends the saved cookies that match the new address. See [Cookies](#cookies).
 
 If a request fails after a redirect because a login header is missing:
@@ -109,7 +126,7 @@ Requests keep running after the panel closes. Reopen the panel to view the resul
 
 ## Response viewer
 
-Inspect status, headers, size, and duration. Switch between raw text and formatted JSON, then copy the result. You can resize the response area.
+Inspect status, headers, size, and duration. Switch between raw text and formatted JSON, then copy the result. JSON has colors, except for text longer than 200,000 characters. You can resize the response area.
 **Final URL** shows the address that sent the response, after all redirects.
 
 ### Headers tab

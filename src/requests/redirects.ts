@@ -2,7 +2,10 @@
 import type {HeaderPair, WithheldHeaders} from './http-messages'
 import type {ProtocolOptions} from './protocol-settings'
 
-/** The number of redirects that browsers follow. It applies when the request sets no maximum. */
+/**
+ * The number of redirects that browsers follow. It applies when the request sets no maximum,
+ * and it always limits the redirects that the browser makes itself.
+ */
 export const DEFAULT_REDIRECT_LIMIT = 20
 
 /** The statuses that browsers follow when the response has a Location header. */
@@ -42,7 +45,7 @@ export function isRedirectStatus(status: number): boolean {
 }
 
 /** Return true when both addresses have the same host and port. An upgrade from http to https is also the same server. */
-function isSameServer(from: URL, to: URL): boolean {
+export function isSameServer(from: URL, to: URL): boolean {
   const isDowngrade = from.protocol === 'https:' && to.protocol === 'http:'
   return from.host === to.host && !isDowngrade
 }

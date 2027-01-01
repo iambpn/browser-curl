@@ -1,10 +1,8 @@
 /** Update linked collection requests through the real editor and persistent extension storage. */
 import {appendFile} from 'node:fs/promises'
 import {test, expect} from './fixtures.mjs'
-import {
-  addEntry, click, expectHidden, expectText, expectValue, expectVisible, fill,
-  chooseNewRequestDestination, savedWorkspaceWith, send, storedCollections, storedHistory, storedWorkspace, folderOption
-} from './panel-helpers.mjs'
+import {addEntry, click, expectHidden, expectText, expectValue, expectVisible, fill,
+  chooseNewRequestDestination, savedWorkspaceWith, send, storedCollections, storedHistory, storedWorkspace, folderOption, openCollections} from './panel-helpers.mjs'
 
 /** Create a saved request using the public Save as form. */
 async function saveAs(panel, name, collectionName) {
@@ -22,7 +20,7 @@ async function saveAs(panel, name, collectionName) {
 
 /** Load a request by its visible saved name. */
 async function load(panel, name) {
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await panel.locator('[data-open-collection-request]').filter({hasText: name}).click()
   await expectHidden(panel, '#collections-dialog')
 }
@@ -82,7 +80,7 @@ test('Save updates every loaded value without adding a copy and keeps its link a
   expect(saved.collections[0].requests).toHaveLength(1)
   expect(saved.collections[0].requests[0].editor).toEqual({...edited.draft.editor, body: 'saved after restart'})
   await evidence(panel, 'saved-request-restored')
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await expect(panel.locator('[data-open-collection-request]')).toHaveCount(1)
   await evidence(panel, 'save-keeps-one-request')
 })
@@ -95,7 +93,7 @@ test('warns before replacing unsaved edits, cancels safely, and discards only wh
   await saveAs(panel, 'Second request')
   await load(panel, 'First request')
   await fill(panel, '#request-url', `${api.origin}/echo?unsaved=yes`)
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await panel.locator('[data-open-collection-request]').filter({hasText: 'Second request'}).click()
   await expectVisible(panel, '#collection-unsaved-warning')
   await expectValue(panel, '#request-url', `${api.origin}/echo?unsaved=yes`)
@@ -105,7 +103,7 @@ test('warns before replacing unsaved edits, cancels safely, and discards only wh
   await click(panel, '#close-collections')
   await expectValue(panel, '#request-url', `${api.origin}/echo?unsaved=yes`)
   await evidence(panel, 'cancel-keeps-edits')
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await panel.locator('[data-open-collection-request]').filter({hasText: 'Second request'}).click()
   await click(panel, '#discard-collection-changes')
   await expectHidden(panel, '#collections-dialog')
@@ -119,12 +117,12 @@ test('warns before replacing unsaved edits, cancels safely, and discards only wh
   // An unlinked, nonempty draft must also be protected.
   await click(panel, '#clear-request')
   await addEntry(panel, 'headers', 'X-Unsent', 'keep', false)
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await panel.locator('[data-open-collection-request]').first().click()
   await expectVisible(panel, '#collection-unsaved-warning')
   await panel.keyboard.press('Escape')
   await expectHidden(panel, '#collections-dialog')
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await expectHidden(panel, '#collection-unsaved-warning')
   await click(panel, '#close-collections')
   await click(panel, '#headers-tab')
@@ -153,7 +151,7 @@ for (const destination of ['same', 'new']) {
     expect(requests).toHaveLength(2)
     expect(requests.find(({id}) => id === original.id)).toEqual(original)
     await evidence(panel, `save-updates-copy-${destination}`)
-    await click(panel, '#show-collections')
+    await openCollections(panel)
     await expect(panel.locator('[data-collection-request-name]')).toHaveText(['Original request', 'Copied request'])
     await evidence(panel, `original-and-copy-${destination}`)
   })
@@ -441,7 +439,7 @@ async function singleCollectionDestinationEntries({extension, api}) {
   const panel = await extension.openPanel()
   await fill(panel, '#request-url', `${api.origin}/echo`)
   await saveAs(panel, 'Root request', 'Widget API')
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   const collectionRow = panel.locator('.collection-row').filter({has: panel.locator('[data-collection-name]')})
   await collectionRow.getByRole('button', {name: 'Add folder', exact: true}).click()
   await fill(panel, '#collection-item-name', 'Users')

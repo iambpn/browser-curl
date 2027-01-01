@@ -93,14 +93,15 @@ test('keeps disabled rows and builds raw URL from enabled query rows without cha
   assert.deepEqual(request.url.query, [
     {key: 'q', value: '{{term}}', disabled: false},
     {key: 'off', value: '{{secret}}', disabled: true},
-    {key: 'tag', value: 'a%26b%3Dc%20%23%E2%9C%93', disabled: false},
+    {key: 'tag', value: 'a%26b=c %23✓', disabled: false},
     {key: 'tag', value: 'second', disabled: false},
-    {key: 'literal%2Bpercent', value: '%2520', disabled: false}
+    {key: 'literal+percent', value: '%20', disabled: false}
   ])
-  assert.equal(request.url.raw, '{{baseUrl}}/search?q={{term}}&tag=a%26b%3Dc%20%23%E2%9C%93&tag=second&literal%2Bpercent=%2520#section')
+  assert.equal(request.url.raw, '{{baseUrl}}/search?q={{term}}&tag=a%26b=c %23✓&tag=second&literal+percent=%20#section')
   assert.equal(new postman.Collection(exported(source)).items.idx(0).request.url.toString(), request.url.raw)
   assert.deepEqual(request.header, [{key: 'X-On', value: '{{on}}', disabled: false}, {key: 'X-Off', value: 'kept', disabled: true}])
-  assert.deepEqual(importPostmanCollection(exportPostmanCollection(source).json).collection.requests[0].editor, {...before, url: request.url.raw})
+  const params = before.params.with(2, {enabled: true, key: 'tag', value: 'a%26b=c %23✓'})
+  assert.deepEqual(importPostmanCollection(exportPostmanCollection(source).json).collection.requests[0].editor, {...before, params, url: request.url.raw})
   assert.deepEqual(editor, before)
   editor.params.forEach(row => { row.enabled = false })
   assert.equal(exported(source).item[0].request.url.raw, '{{baseUrl}}/search#section')

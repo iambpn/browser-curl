@@ -1,5 +1,6 @@
 /** Build HTTP requests from the request editor values. */
 import type {ProtocolOptions} from './protocol-settings'
+import {queryParameter} from './editor-url.ts'
 import type {RequestAuthorization, RequestDraft} from './request-types'
 
 /** Encode Basic credentials as UTF-8 bytes before converting them to Base64. */
@@ -13,40 +14,28 @@ function encodeBasicCredentials(username: string, password: string): string {
   return btoa(binary)
 }
 
-/** The query changes that request building needs. URLSearchParams encodes the text. LiteralQuery keeps it. */
-interface QueryBuilder {
-  append(key: string, value: string): void
-  set(key: string, value: string): void
+/** Return true when a query parameter, such as key=value, has this key after decoding. */
+function hasQueryKey(parameter: string, key: string): boolean {
+  return new URLSearchParams(parameter).has(key)
 }
 
-/** Collect query parameters as entered, without percent-encoding. */
-class LiteralQuery implements QueryBuilder {
-  private entries: {key: string; value: string}[] = []
-
-  /** Add a parameter after the existing ones. */
-  append(key: string, value: string): void {
-    this.entries.push({key, value})
-  }
-
-  /** Replace the first parameter with this key and remove the others, or add a new parameter. */
-  set(key: string, value: string): void {
-    const index = this.entries.findIndex((entry) => entry.key === key)
-    const others = this.entries.filter((entry) => entry.key !== key)
-    const position = index === -1 ? others.length : index
-    others.splice(position, 0, {key, value})
-    this.entries = others
-  }
-
-  /** Join the parameters into query text. */
-  toString(): string {
-    return this.entries.map(({key, value}) => `${key}=${value}`).join('&')
-  }
+/**
+ * Set an API key in the query. It replaces the first parameter with the same key and removes the others.
+ * The key and value are encoded completely, so the server reads exactly the entered text.
+ */
+function setApiKeyParameter(query: string[], key: string, value: string): void {
+  const encoded = new URLSearchParams([[key, value]]).toString()
+  const index = query.findIndex((parameter) => hasQueryKey(parameter, key))
+  const others = query.filter((parameter) => !hasQueryKey(parameter, key))
+  const position = index === -1 ? others.length : index
+  others.splice(position, 0, encoded)
+  query.splice(0, query.length, ...others)
 }
 
 /** Apply the selected authorization after manual headers and query parameters. */
 function applyAuthorization(
   authorization: RequestAuthorization,
-  query: QueryBuilder,
+  query: string[],
   headers: Headers
 ): void {
   switch (authorization.type) {
@@ -66,7 +55,7 @@ function applyAuthorization(
       const key = authorization.key.trim()
       if (!key) throw new Error('Enter a key name in the Authorization tab.')
       if (authorization.location === 'query') {
-        query.set(key, authorization.value)
+        setApiKeyParameter(query, key, authorization.value)
       } else {
         headers.set(key, authorization.value)
       }
@@ -123,17 +112,15 @@ function formBody(draft: RequestDraft, headers: Headers): FormData | string {
 
 /**
  * Build a fetch request from enabled rows without changing the editor values.
- * Protocol settings can turn off query encoding and the default Content-Type.
+ * Protocol settings can turn off the default Content-Type.
  */
 export function buildRequest(draft: RequestDraft): {url: URL; init: RequestInit} {
   const url = parseRequestUrl(draft.url)
-  url.search = ''
   url.hash = ''
-  const literalQuery = draft.protocol?.disableUrlEncoding ? new LiteralQuery() : undefined
-  const query: QueryBuilder = literalQuery ?? url.searchParams
+  const query: string[] = []
   for (const entry of draft.params) {
     if (entry.enabled && entry.key.trim()) {
-      query.append(entry.key, entry.value)
+      query.push(queryParameter(entry.key, entry.value))
     }
   }
 
@@ -144,7 +131,7 @@ export function buildRequest(draft: RequestDraft): {url: URL; init: RequestInit}
     }
   }
   applyAuthorization(draft.authorization, query, headers)
-  if (literalQuery) url.search = literalQuery.toString()
+  url.search = query.length ? `?${query.join('&')}` : ''
 
   const init: RequestInit = {method: draft.method, headers, credentials: 'omit'}
   const allowsBody = draft.method !== 'GET' && draft.method !== 'HEAD'

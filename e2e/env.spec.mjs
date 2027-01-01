@@ -1,7 +1,7 @@
 /** Collection envs through the real editor, storage, history and local HTTP server. */
 import {appendFile, writeFile} from 'node:fs/promises'
 import {test, expect} from './fixtures.mjs'
-import {addEntry, click, deleteSelectedFork, fill, forkBase, send, echoedRequest, savedWorkspaceWith, storedCollections, storedHistory} from './panel-helpers.mjs'
+import {addEntry, click, deleteSelectedFork, fill, forkBase, send, echoedRequest, savedWorkspaceWith, storedCollections, storedHistory, openCollections, rowAction} from './panel-helpers.mjs'
 
 async function capture(panel, name) {
   if (process.env.FACTORY_EVIDENCE !== '1') return
@@ -10,8 +10,8 @@ async function capture(panel, name) {
 }
 
 async function openEnvs(panel) {
-  await click(panel, '#show-collections')
-  await panel.locator('.collection-row').filter({has: panel.locator('[data-collection-name]')}).getByRole('button', {name: 'Environments', exact: true}).click()
+  await openCollections(panel)
+  await rowAction(panel.locator('.collection-row').filter({has: panel.locator('[data-collection-name]')}), 'Environments')
   await expect(panel.locator('#env-editor')).toBeVisible()
 }
 
@@ -137,9 +137,9 @@ test('query parameters typed in a base URL template resolve and survive reopenin
   expect((await echoedRequest(panel)).url).toBe('/echo?item=42&item=second&literal=a%26b')
   await expect(panel.locator('#request-url')).toHaveValue(url)
   await addEntry(panel, 'params', '{{ id }}', 'a&b {{id}}')
-  await expect(panel.locator('#request-url')).toHaveValue(`${url.replace('#details', '')}&{{ id }}=a%26b+{{id}}#details`)
+  await expect(panel.locator('#request-url')).toHaveValue(`${url.replace('#details', '')}&{{ id }}=a%26b {{id}}#details`)
   await send(panel)
-  expect((await echoedRequest(panel)).url).toBe('/echo?item=42&item=second&literal=a%26b&42=a%26b+42')
+  expect((await echoedRequest(panel)).url).toBe('/echo?item=42&item=second&literal=a%26b&42=a%26b%2042')
   await capture(panel, 'env-template-url-query')
 })
 
@@ -330,8 +330,8 @@ test('a deleted collection request stops resolving even when reopened from linke
   await panel.locator('#env-picker').selectOption('local')
   await send(panel)
   expect((await echoedRequest(panel)).url).toBe('/echo/replaced')
-  await click(panel, '#show-collections')
-  await panel.locator('[data-open-collection-request]').locator('..').getByRole('button', {name: 'Delete', exact: true}).click()
+  await openCollections(panel)
+  await rowAction(panel.locator('[data-open-collection-request]').locator('..'), 'Delete')
   await expect(panel.locator('[data-open-collection-request]')).toHaveCount(0)
   await click(panel, '#close-collections')
   await expect(panel.locator('#env-picker')).toBeHidden()

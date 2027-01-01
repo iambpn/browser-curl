@@ -34,15 +34,16 @@ For normal use, see the [User guide](user-guide.md).
 
 - **Login headers stay on the first server.** browsercurl does not send the Cookie header that you entered, your Authorization header, or your **Authorization** tab API key to another host or port. Only the **Keep authorization on another host** setting changes this, for Authorization. See [Headers after a redirect](user-guide.md#headers-after-a-redirect).
 - **A `www` address is another host.** If `example.com` redirects to `www.example.com`, the Cookie header that you entered is not sent. A saved cookie is sent only if it is valid for both hosts. Enter the final address in the URL field.
-- **Redirects that leave and come back can lose headers.** Some logins redirect to another host and then back to the first one. browsercurl may not send the removed headers again.
+- **Redirects that leave and come back can lose headers.** Some logins redirect to another host and then back to the first one. browsercurl does not send the removed headers again. A note in the response names them.
 - **Other headers can go to another server.** This includes a secret that you enter in the **Headers** tab, such as in `X-Api-Key`. Enter API keys in the **Authorization** tab instead.
 - **The body of a redirect is not available.** If you turn off **Follow redirects**, you see the status, the headers, and the target address.
 - **The Request tab shows only the first request.** It does not show the requests that follow a redirect. **Final URL** shows where the redirects ended.
 
 ## URLs
 
-- The browser always encodes spaces, quotes, and letters such as é, also if you turn off **Encode the URL**.
-- **Encode the URL** changes only the query. The browser always encodes the path.
+- The browser always encodes spaces, quotes, `<`, `>`, and letters such as é. You cannot turn this off.
+- Characters such as `{`, `|`, and a single `%` are sent in the query as you enter them. If the server rejects them, enter the code instead, such as `%7B` or `%25`.
+- A plus sign in the query stays a plus sign, and many servers read it as a space. To send a real plus sign, enter `%2B`.
 - A parameter without a value gets an equals sign. For example, `?flag` is sent as `?flag=`.
 - The text after `#` is not sent. To send `#` in a query value, enter the value in the **Params** tab.
 - A URL cannot contain a username and password, such as `https://user:password@example.com`. Use **Basic auth** in the **Authorization** tab.
@@ -87,6 +88,7 @@ browsercurl keeps these settings for the export, but they do not change the requ
 | `tlsPreferServerCiphers`, `tlsDisabledProtocols`, `tlsCipherSelection` | The browser controls encryption. |
 | `insecureHTTPParser` | The browser reads HTTP responses itself. |
 | `disableBodyPruning` | GET and HEAD requests do not send a body. |
+| `disableUrlEncoding` | The browser always encodes spaces, quotes, and letters such as é. Other text is sent as you enter it. |
 
 Requests inherit the settings of imported folders and collections. You can change the settings of a request, but not those of a folder or collection.
 

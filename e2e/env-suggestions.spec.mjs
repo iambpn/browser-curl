@@ -1,7 +1,7 @@
 /** Exercise autocomplete in the real Chromium extension with real storage and editor events. */
 import {test, expect} from './fixtures.mjs'
 import {suggestionsCollection} from '../tests/helpers/env-suggestions.mjs'
-import {chooseNewRequestDestination, savedWorkspaceWith, storedWorkspace, send} from './panel-helpers.mjs'
+import {chooseNewRequestDestination, savedWorkspaceWith, storedWorkspace, send, openCollections} from './panel-helpers.mjs'
 
 /** Install a nested collection through real extension storage and open its API through the collection list. */
 async function openApi(extension) {
@@ -12,7 +12,7 @@ async function openApi(extension) {
   editor.headers = []
   editor.body = ''
   await panel.evaluate(saveCollection, collection)
-  await panel.locator('#show-collections').click()
+  await openCollections(panel)
   await panel.locator('[data-open-collection-request="get-item"]').click()
   await expect(panel.locator('#collections-dialog')).toBeHidden()
   await expect(panel.locator('#env-picker')).toHaveValue('local')
@@ -83,7 +83,7 @@ async function requestFieldsWorkflow({extension}) {
     await expect(field).toBeFocused()
     await expect(list).toBeHidden()
   }
-  await expect(panel.locator('#request-url')).toHaveValue('https://example.test/items?before+{{token}}=before+{{token}}')
+  await expect(panel.locator('#request-url')).toHaveValue('https://example.test/items?before {{token}}=before {{token}}')
   await savedWorkspaceWith(panel, 'body', 'before {{token}}')
   /** Wait for the last field's debounce instead of observing an earlier body save. */
   async function savedToken() {

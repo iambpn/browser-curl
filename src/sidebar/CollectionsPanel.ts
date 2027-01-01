@@ -10,6 +10,10 @@ import {protocolSettingsText} from '../requests/protocol-settings'
 import {importPostmanCollection} from '../collections/postman-converter'
 import {EnvironmentsEditor} from './EnvironmentsEditor'
 import {collectionKindIcon, COLLECTION_ROOT_ICON, FOLDER_ICON} from './collection-icons'
+import {containerIds, searchCollections} from '../collections/collection-search'
+import {CollectionMenu} from './CollectionMenu'
+import type {MenuAction} from './CollectionMenu'
+import {icon} from './icons'
 
 /** Find a required control in the sidebar's static markup. */
 function element<T extends HTMLElement>(selector: string): T {
@@ -86,6 +90,16 @@ function destinationOption(choice: DestinationChoice): HTMLOptionElement {
   return option
 }
 
+/**
+ * Stroked 24x24 SVG paths for the row buttons of collections and folders.
+ * - `request`: start a new request inside the container.
+ * - `folder`: add a folder inside the container.
+ */
+const ROW_ICON_PATHS = {
+  request: ['M12 5v14M5 12h14'],
+  folder: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z', 'M12 10.5v5M9.5 13h5']
+} as const
+
 /** Coordinate collection dialogs with the editor through its existing snapshot interface. */
 export class CollectionsPanel {
   private environments = new EnvironmentsEditor()
@@ -106,7 +120,15 @@ export class CollectionsPanel {
   private pendingDelete: {collectionId: string; itemId: string; name: string} | undefined
   private exportWarning = element('#collection-export-warning')
   private pendingExport: {collectionId: string} | undefined
-  private collapsed = new Set<string>()
+  private menu = new CollectionMenu(this.dialog)
+  private search = element<HTMLInputElement>('#collection-search')
+  /** Containers that the user opened. Every other container is collapsed. */
+  private expanded = new Set<string>()
+  /** Open containers while a search is active, so a search leaves the normal tree state unchanged. */
+  private searchExpanded = new Set<string>()
+  private isSearchChanged = false
+  private visibleItems: Set<string> | undefined
+  private collections: Collection[] = []
   private renaming: {
     collectionId: string; itemId: string; name: string; input: HTMLInputElement; button: HTMLButtonElement
   } | undefined
@@ -114,7 +136,7 @@ export class CollectionsPanel {
   private creatingIn: {collectionId: string; folderId?: string} | undefined
   private createForm = element<HTMLFormElement>('#collection-item-form')
   private createName = element<HTMLInputElement>('#collection-item-name')
-  private pendingLoad: CollectionRequestLink | undefined
+  private discardAndContinue: (() => void) | undefined
   private openRevision = 0
   private refresh = 0
   private pickerRefresh = 0
@@ -154,6 +176,10 @@ export class CollectionsPanel {
     this.form.addEventListener('submit', this.save)
     this.list.addEventListener('click', this.openRequest)
     element('#new-collection').addEventListener('click', () => this.showCreate())
+    this.search.addEventListener('input', this.updateSearch)
+    this.search.addEventListener('keydown', this.handleSearchKey)
+    element('#expand-collections').addEventListener('click', this.expandAll)
+    element('#collapse-collections').addEventListener('click', this.collapseAll)
     const fileInput = element<HTMLInputElement>('#collection-file')
     element('#import-collection').addEventListener('click', () => fileInput.click())
     fileInput.addEventListener('change', this.importCollection)
@@ -172,7 +198,7 @@ export class CollectionsPanel {
     this.dialog.addEventListener('close', this.cancelExport)
     element('#cancel-collection-load').addEventListener('click', this.cancelLoad)
     element('#discard-collection-changes').addEventListener('click', () => {
-      if (this.pendingLoad) void this.loadRequest(this.pendingLoad, true)
+      this.discardAndContinue?.()
     })
     this.dialog.addEventListener('close', this.cancelLoad)
     chrome.storage.onChanged.addListener(this.storageChanged)
@@ -302,8 +328,85 @@ export class CollectionsPanel {
   private show = (): void => {
     this.cancelLoad()
     this.createForm.hidden = true
+    this.clearSearch()
     this.dialog.showModal()
     void this.render()
+  }
+
+  /** The open containers of the tree on screen: the search results, or the full tree. */
+  private openContainers(): Set<string> {
+    return this.search.value.trim() ? this.searchExpanded : this.expanded
+  }
+
+  /** Filter the tree while the user types. */
+  private updateSearch = (): void => {
+    this.isSearchChanged = true
+    void this.render()
+  }
+
+  /** Escape clears a search first. With an empty search, Escape closes the dialog. */
+  private handleSearchKey = (event: KeyboardEvent): void => {
+    if (event.key !== 'Escape' || !this.search.value) return
+    event.preventDefault()
+    event.stopPropagation()
+    this.search.value = ''
+    this.updateSearch()
+  }
+
+  /** Return to the full tree. The caller renders it. */
+  private clearSearch(): void {
+    this.search.value = ''
+    this.isSearchChanged = false
+  }
+
+  /** Open every collection and folder. */
+  private expandAll = (): void => {
+    const open = this.openContainers()
+    for (const id of this.collections.flatMap(containerIds)) open.add(id)
+    void this.render()
+  }
+
+  /** Open one collection with all of its folders. */
+  private async expandCollection(id: string): Promise<void> {
+    const collection = await loadCollection(id)
+    const ids = collection ? containerIds(collection) : []
+    for (const containerId of ids) this.expanded.add(containerId)
+  }
+
+  /** Close every collection and folder. */
+  private collapseAll = (): void => {
+    this.openContainers().clear()
+    void this.render()
+  }
+
+  /** Find the items that match the search. Open the matches only once, so the user can close them again. */
+  private applySearch(collections: Collection[]): void {
+    this.collections = collections
+    const query = this.search.value.trim()
+    if (!query) {
+      this.visibleItems = undefined
+      return
+    }
+    const {visible, expanded} = searchCollections(collections, query)
+    this.visibleItems = visible
+    if (this.isSearchChanged) this.searchExpanded = expanded
+    this.isSearchChanged = false
+  }
+
+  /** Check if the search shows this item. Without a search, every item is shown. */
+  private isVisible = (item: Collection | CollectionItem): boolean => {
+    return !this.visibleItems || this.visibleItems.has(item.id)
+  }
+
+  /** Build the visible collections, or a message when a search has no matches. */
+  private treeRows(): HTMLLIElement[] {
+    const rows = this.collections.filter(this.isVisible).map((collection) => this.collectionItem(collection))
+    if (rows.length || !this.collections.length) return rows
+    const message = document.createElement('li')
+    message.id = 'collections-no-match'
+    message.className = 'history-empty'
+    message.textContent = `No collection, folder, or request matches “${this.search.value.trim()}”.`
+    return [message]
   }
 
   /** Read each indexed collection and ignore results superseded by newer storage events. */
@@ -317,9 +420,11 @@ export class CollectionsPanel {
       const edit = this.renaming
       const focused = edit && document.activeElement === edit.input
       const selection = edit && {start: edit.input.selectionStart, end: edit.input.selectionEnd, direction: edit.input.selectionDirection}
+      this.menu.close()
+      this.applySearch(items)
       this.renderingTree = true
       try {
-        this.list.replaceChildren(...items.map((collection) => this.collectionItem(collection)))
+        this.list.replaceChildren(...this.treeRows())
       } finally {
         this.renderingTree = false
       }
@@ -362,18 +467,14 @@ export class CollectionsPanel {
       method.dataset.collectionMethod = ''
       button.append(method)
     } else {
-      const collapsed = this.collapsed.has(item.id)
+      const collapsed = !this.openContainers().has(item.id)
       button.setAttribute('aria-expanded', String(!collapsed))
       button.setAttribute('aria-label', `${collapsed ? 'Expand' : 'Collapse'} ${name}`)
-      const icon = document.createElement('span')
-      icon.textContent = collapsed ? '▸' : '▾'
-      icon.setAttribute('aria-hidden', 'true')
-      button.append(icon)
-      button.addEventListener('click', () => {
-        if (this.collapsed.has(item.id)) this.collapsed.delete(item.id)
-        else this.collapsed.add(item.id)
-        void this.render()
-      })
+      const marker = document.createElement('span')
+      marker.textContent = collapsed ? '▸' : '▾'
+      marker.setAttribute('aria-hidden', 'true')
+      button.append(marker)
+      button.addEventListener('click', () => this.toggle(item.id))
     }
     if (!isRequest) {
       const kind = item.id === collection.id ? 'collection' : 'folder'
@@ -395,33 +496,52 @@ export class CollectionsPanel {
       button.hidden = true
       row.prepend(edit.input)
     }
+    const actions: MenuAction[] = []
     if (!isRequest) {
-      row.append(this.action('Description', () => this.editNotes(collection.id, item.id, name, item.description)))
-      row.append(this.action('Add folder', () => this.showCreate(collection.id, item.id === collection.id ? undefined : item.id)))
+      const folderId = item.id === collection.id ? undefined : item.id
+      row.append(
+        this.rowButton('Add request', ROW_ICON_PATHS.request, () => { void this.startRequestIn({collectionId: collection.id, folderId}) }),
+        this.rowButton('Add folder', ROW_ICON_PATHS.folder, () => this.showCreate(collection.id, folderId))
+      )
+      actions.push({label: 'Description', run: () => this.editNotes(collection.id, item.id, name, item.description)})
     }
-    row.append(this.action('Rename', () => this.renameItem(collection.id, item.id, name, row, button)))
-    row.append(this.action('Environments', () => { void this.environments.open(collection.id, item.id) }))
-    if (item.id === collection.id) {
-      row.append(this.action('Export', () => this.showExport(collection.id, name)))
-    }
-    row.append(this.action('Delete', () => { void this.deleteItem({collectionId: collection.id, itemId: item.id, name}) }))
+    actions.push(
+      {label: 'Environments', run: () => { void this.environments.open(collection.id, item.id) }},
+      {label: 'Rename', run: () => this.renameItem(collection.id, item.id, name, row, button)}
+    )
+    if (item.id === collection.id) actions.push({label: 'Export', run: () => this.showExport(collection.id, name)})
+    const target = {collectionId: collection.id, itemId: item.id, name}
+    actions.push({label: 'Delete', run: () => { void this.deleteItem(target) }, isDestructive: true})
+    row.append(this.menu.button(name, actions))
     node.append(row)
     if (!isRequest) {
       const children = document.createElement('ul')
       children.className = 'collection-children'
-      children.hidden = this.collapsed.has(item.id)
+      children.hidden = !this.openContainers().has(item.id)
       children.setAttribute('aria-label', `${name} items`)
-      for (const child of item.requests) children.append(this.treeItem(collection, child, depth + 1))
+      const visibleChildren = item.requests.filter(this.isVisible)
+      for (const child of visibleChildren) children.append(this.treeItem(collection, child, depth + 1))
       node.append(children)
     }
     return node
   }
 
-  private action(name: string, run: () => void): HTMLButtonElement {
+  /** Open or close one collection or folder. */
+  private toggle(id: string): void {
+    const open = this.openContainers()
+    if (open.has(id)) open.delete(id)
+    else open.add(id)
+    void this.render()
+  }
+
+  /** Build an icon button for a row. The name is its accessible label and its tooltip. */
+  private rowButton(name: string, paths: readonly string[], run: () => void): HTMLButtonElement {
     const button = document.createElement('button')
     button.type = 'button'
-    button.className = 'text-button collection-action'
-    button.textContent = name
+    button.className = 'env-icon-button'
+    button.title = name
+    button.setAttribute('aria-label', name)
+    button.append(icon(paths))
     button.addEventListener('click', run)
     return button
   }
@@ -580,6 +700,7 @@ export class CollectionsPanel {
     this.createName.focus()
   }
 
+  /** Create a collection or folder, then show the full tree with the new item in view. */
   private createItem = async (event: SubmitEvent): Promise<void> => {
     event.preventDefault()
     const name = this.createName.value.trim()
@@ -591,8 +712,10 @@ export class CollectionsPanel {
       const parent = this.creatingIn
       if (parent) {
         await addCollectionFolder(parent.collectionId, name, parent.folderId)
-        this.collapsed.delete(parent.folderId ?? parent.collectionId)
+        for (const id of this.openContainers()) this.expanded.add(id)
+        this.expanded.add(parent.folderId ?? parent.collectionId)
       } else await createCollection(name)
+      this.clearSearch()
       this.createForm.hidden = true
       await this.render()
     } catch {
@@ -624,7 +747,8 @@ export class CollectionsPanel {
         throw new Error('Could not save the imported collection. Try importing the file again.')
       }
       if (this.disposed) return
-      this.collapsed.delete(id)
+      await this.expandCollection(id)
+      this.clearSearch()
       this.createForm.hidden = true
       await this.render()
       element('#collection-import-summary').textContent = `Imported “${imported.collection.name}”.`
@@ -662,9 +786,7 @@ export class CollectionsPanel {
       const dirty = !discard && await this.hasUnsavedChanges()
       if (revision !== this.openRevision || !this.dialog.open || this.disposed) return
       if (dirty) {
-        this.pendingLoad = link
-        this.warning.hidden = false
-        element('#cancel-collection-load').focus()
+        this.confirmDiscard('Discard them and load the selected request?', () => { void this.loadRequest(link, true) })
         return
       }
       this.openEditor(request.editor, link)
@@ -673,6 +795,36 @@ export class CollectionsPanel {
       if (revision !== this.openRevision || !this.dialog.open || this.disposed) return
       this.error.textContent = 'Could not open this saved request. Close this panel and try again.'
       this.error.hidden = false
+    }
+  }
+
+  /** Ask before an action replaces unsaved editor changes. The Discard button runs the action. */
+  private confirmDiscard(question: string, discardAndContinue: () => void): void {
+    this.discardAndContinue = discardAndContinue
+    element('#collection-unsaved-message').textContent = `You have unsaved changes. ${question}`
+    this.warning.hidden = false
+    element('#cancel-collection-load').focus()
+  }
+
+  /** Start an unsaved request inside a collection or folder. Unsaved editor changes need a confirmation first. */
+  private async startRequestIn(destination: CollectionDestination, discard = false): Promise<void> {
+    const revision = ++this.openRevision
+    const {collectionId, folderId} = destination
+    try {
+      const collection = await loadCollection(collectionId)
+      const container = collection && findCollectionLevel(collection, folderId ?? collectionId)
+      if (!container || !('requests' in container)) throw new Error('The collection or folder is no longer available.')
+      const dirty = !discard && await this.hasUnsavedChanges()
+      if (revision !== this.openRevision || !this.dialog.open || this.disposed) return
+      if (dirty) {
+        this.confirmDiscard('Discard them and start a new request?', () => { void this.startRequestIn(destination, true) })
+        return
+      }
+      this.dialog.close()
+      this.startNewRequest(folderId ? {collectionId, folderId} : {collectionId})
+    } catch {
+      if (revision !== this.openRevision || !this.dialog.open || this.disposed) return
+      this.showError('Could not start a request here. Close this panel and try again.')
     }
   }
 
@@ -688,7 +840,7 @@ export class CollectionsPanel {
   /** Cancel and closing the panel never replace the editor or retain a pending discard action. */
   private cancelLoad = (): void => {
     this.openRevision += 1
-    this.pendingLoad = undefined
+    this.discardAndContinue = undefined
     this.warning.hidden = true
   }
 

@@ -4,8 +4,8 @@ import type {RequestEntry} from '../requests/request-types'
 import {parse as parsePostmanUrl} from 'postman-url-encoder/parser/index.js'
 import {addBaseName, createEnv, createFork, setForkValue} from '../env/env.ts'
 import type {LevelEnv} from '../env/env'
-import {literalEditorParameter} from '../requests/editor-url.ts'
-import {isSettingsObject, readProtocolOptions, unappliedSettings} from '../requests/protocol-settings.ts'
+import {editorQueryParameter, editorUrlParts, encodeEditorKey, encodeEditorValue, readEditorQuery} from '../requests/editor-url.ts'
+import {isSettingsObject, unappliedSettings} from '../requests/protocol-settings.ts'
 import type {ProtocolSettings} from '../requests/protocol-settings'
 
 export interface ImportedRequest {editor: EditorState; env?: LevelEnv}
@@ -29,25 +29,19 @@ export function exportPostmanCollection(collection: ImportedCollection): {json: 
   collection.postmanId ||= crypto.randomUUID()
   const variables = (env?: LevelEnv): ObjectValue => env?.baseNames.length
     ? {variable: env.baseNames.map((key) => ({key, value: ''}))} : {}
-  /**
-   * Export folders recursively and include the examples attached to each request.
-   * inherited holds the protocol settings of the parents, which decide if query text is already in its sent form.
-   */
-  const items = (children: ImportedItem[], inherited: ProtocolSettings): ObjectValue[] => children.map((item) => {
+  /** Export folders recursively and include the examples attached to each request. */
+  const items = (children: ImportedItem[]): ObjectValue[] => children.map((item) => {
     if ('requests' in item) {
-      const settings = {...inherited, ...item.protocolSettings}
       return {
         name: item.name, description: item.description, protocolProfileBehavior: item.protocolSettings,
-        ...variables(item.env), item: items(item.requests, settings)
+        ...variables(item.env), item: items(item.requests)
       }
     }
     const editor = item.editor
-    const isLiteralQuery = keepsQueryText({...inherited, ...editor.protocolSettings})
-    const exportQueryText = isLiteralQuery ? literalEditorParameter : encodeQueryComponent
     // The editor's blank rows are placeholders; sending also ignores keys with no text.
     const query = editor.params.filter(({key}) => key.trim()).map(({enabled, key, value, description}) => ({
       description,
-      key: exportQueryText(key), value: exportQueryText(value), disabled: !enabled
+      key: encodeEditorKey(key), value: encodeEditorValue(value), disabled: !enabled
     }))
     const header = editor.headers
       .filter(({key}) => editor.authType !== 'custom' || key.trim().toLowerCase() !== 'authorization')
@@ -76,15 +70,10 @@ export function exportPostmanCollection(collection: ImportedCollection): {json: 
   const output: ObjectValue = {
     info: {name: collection.name, description: collection.description, _postman_id: collection.postmanId, schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'},
     protocolProfileBehavior: collection.protocolSettings,
-    ...variables(collection.env), item: items(collection.requests, collection.protocolSettings ?? {})
+    ...variables(collection.env), item: items(collection.requests)
   }
   const name = collection.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
   return {json: JSON.stringify(output, null, 2), fileName: `${name}.postman_collection.json`}
-}
-
-/** Return true when the resolved settings turn off URL encoding, so query rows hold the text as it is sent. */
-function keepsQueryText(settings: ProtocolSettings): boolean {
-  return readProtocolOptions(settings)?.disableUrlEncoding ?? false
 }
 
 /** Export raw text or ordered form fields without local file paths. */
@@ -144,11 +133,6 @@ function formFields(value: unknown, multipart: boolean): RequestEntry[] {
     field.value = ''
   }
   return fields
-}
-
-/** Postman query text is encoded; leave variable references intact for Postman to resolve. */
-function encodeQueryComponent(value: string): string {
-  return value.split(/(\{\{[^{}]*\}\})/g).map((part, index) => index % 2 ? part : encodeURIComponent(part)).join('')
 }
 
 /** Export only the active credentials, never the editor's values for inactive types. */
@@ -218,42 +202,19 @@ function headerRows(value: unknown): RequestEntry[] {
   })
 }
 
-/** Editor query rows hold decoded text; the request builder encodes them when sending. */
-function decodeQueryComponent(value: string): string {
-  try { return decodeURIComponent(value.replace(/\+/g, ' ')) } catch { return value }
+/** Parse only the query text, so template hosts and relative addresses are never URL-validated. */
+function queryRows(address: string): RequestEntry[] {
+  const {search} = editorUrlParts(address)
+  return readEditorQuery(search).map(([key, value]) => ({enabled: true, key, value}))
 }
 
-/**
- * Parse only the query text, so template hosts and relative addresses are never URL-validated.
- * decode converts each key and value into the text that the editor shows.
- */
-function queryRows(address: string, decode: (text: string) => string): RequestEntry[] {
-  const [beforeHash] = address.split('#')
-  const question = beforeHash.indexOf('?')
-  if (question === -1) return []
-  return beforeHash.slice(question + 1).split('&').filter(Boolean).map((part) => {
-    const equal = part.indexOf('=')
-    return {enabled: true, key: decode(equal === -1 ? part : part.slice(0, equal)), value: decode(equal === -1 ? '' : part.slice(equal + 1))}
-  })
-}
-
-/** Return query text as the file holds it. */
-function keepText(value: string): string {
-  return value
-}
-
-/**
- * Read a URL string or object into the editor's address and query rows.
- * isLiteralQuery keeps the query text of the file, for requests that turn off URL encoding.
- */
-function readUrl(value: unknown, isLiteralQuery: boolean): {url: string; params: RequestEntry[]} {
-  const decode = isLiteralQuery ? keepText : decodeQueryComponent
-  if (typeof value === 'string') return {url: value, params: queryRows(value, decode)}
+/** Read a URL string or object into the editor's address and query rows. The rows keep the query text of the file. */
+function readUrl(value: unknown): {url: string; params: RequestEntry[]} {
+  if (typeof value === 'string') return {url: value, params: queryRows(value)}
   const source = object(value)
-  const sourceQuery = rows(source.query)
-  const params = sourceQuery.map((row) => ({...row, key: decode(row.key), value: decode(row.value)}))
+  const params = rows(source.query)
   if (typeof source.raw === 'string') {
-    return {url: source.raw, params: Array.isArray(source.query) ? params : queryRows(source.raw, decode)}
+    return {url: source.raw, params: Array.isArray(source.query) ? params : queryRows(source.raw)}
   }
   const parts = (value: unknown, separator: string): string => Array.isArray(value)
     ? value.map((part) => typeof part === 'string' ? part : text(object(part).value)).join(separator) : text(value)
@@ -261,8 +222,7 @@ function readUrl(value: unknown, isLiteralQuery: boolean): {url: string; params:
   const path = parts(source.path, '/')
   // Only string paths carry an optional leading separator; array entries are literal segments.
   const addressPath = Array.isArray(source.path) ? `/${path}` : (path ? `/${path.replace(/^\//, '')}` : '')
-  // Reconstruct from the original text so decoded delimiters stay inside their query components.
-  const query = sourceQuery.filter((row) => row.enabled).map(({key, value}) => `${key}=${value}`).join('&')
+  const query = params.filter((row) => row.enabled).map(editorQueryParameter).join('&')
   const url = (source.protocol ? `${text(source.protocol)}://` : '') + host
     + (source.port ? `:${text(source.port)}` : '') + addressPath + (query ? `?${query}` : '')
   return {url, params}
@@ -345,22 +305,16 @@ export function importPostmanCollection(fileText: string): {collection: Imported
       default: warn(`Unsupported ${type} authorization was dropped; No auth is used`, name)
     }
   }
-  /**
-   * Decode folders, request metadata and supported body formats in source order.
-   * inheritedSettings holds the protocol settings of the parents, with the inner folders first in priority.
-   */
-  const readItems = (
-    items: unknown[], inheritedAuth: unknown, inheritedSettings: ProtocolSettings, parent: string
-  ): ImportedItem[] => items.map((value) => {
+  /** Decode folders, request metadata and supported body formats in source order. */
+  const readItems = (items: unknown[], inheritedAuth: unknown, parent: string): ImportedItem[] => items.map((value) => {
     const item = object(value)
     if (typeof item.name !== 'string' || !item.name.trim()) throw new Error('Every Postman item needs a name.')
     const name = `${parent} / ${item.name}`
     warnDropped(item, name)
     const env = readEnv(item.variable, name)
     const ownSettings = readProtocolSettings(item.protocolProfileBehavior, name)
-    const settings = {...inheritedSettings, ...ownSettings.protocolSettings}
     if (Array.isArray(item.item)) {
-      const requests = readItems(item.item, item.auth ?? inheritedAuth, settings, name)
+      const requests = readItems(item.item, item.auth ?? inheritedAuth, name)
       return {name: item.name, ...notes(item.description), ...ownSettings, env, requests}
     }
     if ('item' in item || (typeof item.request !== 'string' && (!item.request || typeof item.request !== 'object' || Array.isArray(item.request)))) {
@@ -368,7 +322,7 @@ export function importPostmanCollection(fileText: string): {collection: Imported
     }
     const request = typeof item.request === 'string' ? {url: item.request} : object(item.request)
     warnDropped(request, name)
-    const address = readUrl(request.url, keepsQueryText(settings))
+    const address = readUrl(request.url)
     const editor: EditorState = {
       name: item.name, method: text(request.method) || 'GET', ...address,
       headers: headerRows(request.header), body: '', bodyType: 'json', authType: 'none',
@@ -402,7 +356,7 @@ export function importPostmanCollection(fileText: string): {collection: Imported
   const ownSettings = readProtocolSettings(source.protocolProfileBehavior, info.name)
   const collection: ImportedCollection = {
     name: info.name, ...notes(info.description), ...ownSettings, env: readEnv(source.variable, info.name),
-    requests: readItems(source.item, source.auth, ownSettings.protocolSettings ?? {}, info.name)
+    requests: readItems(source.item, source.auth, info.name)
   }
   collection.chosenEnv = hasImportedFork ? 'imported' : null
   if (typeof info._postman_id === 'string') collection.postmanId = info._postman_id

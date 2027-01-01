@@ -3,8 +3,8 @@ import {readFile} from 'node:fs/promises'
 import {test, expect} from './fixtures.mjs'
 import {TestHttpServer} from './http-server.mjs'
 import {
-  addEntry, click, expectText, expectValue, expectVisible, fill, savedWorkspaceWith, send, sessionRules,
-  storedHistory
+  addEntry, click, expectText, expectValue, expectVisible, fill, openCollections, rowAction, savedWorkspaceWith, send,
+  sessionRules, storedHistory
 } from './panel-helpers.mjs'
 import {receiveSecretCookie, saveWithExample, secretCookie} from './secret-cookie.mjs'
 
@@ -302,8 +302,8 @@ async function exportWithoutCookies({extension, api}) {
   const panel = await extension.openPanel()
   await receiveSecretCookie(panel, api)
   await saveWithExample(panel)
-  await click(panel, '#show-collections')
-  await panel.getByRole('button', {name: 'Export', exact: true}).first().click()
+  await openCollections(panel)
+  await rowAction(panel.locator('.collection-row').first(), 'Export')
   const ready = panel.waitForEvent('download')
   await click(panel, '#confirm-collection-export')
   const download = await ready

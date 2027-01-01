@@ -1,17 +1,18 @@
 /** Manage request descriptions and example responses in the current draft. */
 import {formatResponse} from '../responses/format-response'
+import {isJsonText, jsonNodes} from '../shared/json-highlight'
+import {icon, TRASH_ICON} from './icons'
 import type {EditorState, SavedExample} from '../history/request-state'
 import type {HttpResponsePayload} from '../requests/http-messages'
 
-/** Format JSON for viewing while keeping the original response body for export. */
-function exampleText(example: SavedExample): string {
+/** Show the headers and the formatted body, with colors for JSON. The original response body stays unchanged for export. */
+function exampleContent(example: SavedExample): (Node | string)[] {
   const headers = Array.isArray(example.header) ? example.header : []
   const lines = headers.map((header) => `${header?.key}: ${header?.value}`)
   const body = String(example.body ?? '')
   const display = formatResponse(body, true)
-  if (lines.length) lines.push('')
-  lines.push(display)
-  return lines.join('\n')
+  const heading = lines.length ? `${lines.join('\n')}\n\n` : ''
+  return [heading, ...(isJsonText(body) ? jsonNodes(display) : [display])]
 }
 
 /** Keep examples separate from the live response and save edits with the request. */
@@ -90,18 +91,28 @@ export class RequestDocs {
       const status = [example.code, example.status].filter(Boolean).join(' ')
       summary.textContent = status ? `${example.name} · ${status}` : example.name
       const preview = document.createElement('pre')
-      preview.textContent = exampleText(example)
-      const remove = document.createElement('button')
-      remove.type = 'button'
-      remove.className = 'text-button'
-      remove.textContent = 'Delete example'
-      remove.addEventListener('click', () => {
-        this.examples.splice(index, 1)
-        this.render()
-        this.changed()
-      })
-      details.append(summary, preview, remove)
-      this.list.append(details)
+      preview.append(...exampleContent(example))
+      details.append(summary, preview)
+      const row = document.createElement('div')
+      row.className = 'example'
+      row.append(details, this.deleteButton(index))
+      this.list.append(row)
     }
+  }
+
+  /** Build the icon button that deletes one example. It stays outside the summary, so a click does not open the example. */
+  private deleteButton(index: number): HTMLButtonElement {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'history-delete'
+    button.title = 'Delete example'
+    button.setAttribute('aria-label', `Delete example ${this.examples[index].name}`)
+    button.append(icon(TRASH_ICON))
+    button.addEventListener('click', () => {
+      this.examples.splice(index, 1)
+      this.render()
+      this.changed()
+    })
+    return button
   }
 }

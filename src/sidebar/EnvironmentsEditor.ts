@@ -3,6 +3,7 @@ import {editCollectionEnv, findCollectionLevel, loadCollection} from '../collect
 import type {Collection, CollectionItem} from '../collections/collection-store'
 import {addBaseName, addForkVariable, collectionEnvs, createEnv, deleteFork, deleteForkVariable, forkEnv, forkVariables, pickerOptions, removeBaseName, renameBaseName, renameFork, setForkValue} from '../env/env'
 import type {EnvVariable, LevelEnv} from '../env/env'
+import {icon, TRASH_ICON} from './icons'
 
 /** Find a required control in the sidebar's static markup. */
 function element<T extends HTMLElement>(selector: string): T {
@@ -10,8 +11,6 @@ function element<T extends HTMLElement>(selector: string): T {
   if (!node) throw new Error(`Missing env element: ${selector}`)
   return node
 }
-
-const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
 
 /**
  * Stroked 24x24 SVG paths for the env tab actions.
@@ -25,24 +24,8 @@ const ICON_PATHS = {
     'M18 9v2a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V9', 'M12 12v3'
   ],
   rename: ['M12 20h9', 'M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'],
-  remove: ['M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6']
+  remove: TRASH_ICON
 } as const
-
-/** Build a decorative icon from stroked paths. Screen readers use the button label instead. */
-function icon(paths: readonly string[]): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NAMESPACE, 'svg')
-  const attributes = {
-    width: '15', height: '15', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.7',
-    'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false'
-  }
-  for (const [name, value] of Object.entries(attributes)) svg.setAttribute(name, value)
-  for (const definition of paths) {
-    const path = document.createElementNS(SVG_NAMESPACE, 'path')
-    path.setAttribute('d', definition)
-    svg.append(path)
-  }
-  return svg
-}
 
 /**
  * Return the names of the folders that contain `levelId`, outermost first, after `path`.

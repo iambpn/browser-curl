@@ -76,11 +76,11 @@ async function keyboardActions({extension, api}) {
   await expect(headers).toBeFocused()
   await expect(headers).toHaveAttribute('aria-selected', 'true')
   await panel.keyboard.press('End')
-  const settings = panel.locator('#protocol-tab')
+  const settings = panel.getByRole('tab', {name: 'Settings'})
   await expect(settings).toBeFocused()
   await expectVisible(panel, '#protocol-panel')
   await panel.keyboard.press('ArrowLeft')
-  const docs = panel.locator('#docs-tab')
+  const docs = panel.getByRole('tab', {name: 'Docs'})
   await expect(docs).toBeFocused()
   await expectVisible(panel, '#docs-panel')
   await panel.keyboard.press('Home')
@@ -249,11 +249,18 @@ function headerFits() {
 }
 
 /** Check the header at the widths where its layout changes and between them. */
+async function expectHeaderFits(panel, font) {
+  for (const width of [280, 320, 330, 331, 360, 400, 416, 450, 451, 480, 511, 540, 541, 600]) {
+    await panel.setViewportSize({width, height: 900})
+    expect(await panel.evaluate(headerFits), `${width} px with the ${font} font`).toBe(true)
+  }
+}
+
+/** Check the header with the default font and with a wide font, because the text width depends on the computer. */
 async function headerWidths({extension}) {
   const panel = await extension.openPanel()
-  for (const width of [280, 320, 330, 331, 360, 400, 415, 440, 441, 460, 500, 540, 541, 600]) {
-    await panel.setViewportSize({width, height: 900})
-    expect(await panel.evaluate(headerFits), `${width} px`).toBe(true)
-  }
+  await expectHeaderFits(panel, 'default')
+  await panel.addStyleTag({content: '.app-header * { font-family: "DejaVu Sans", Verdana, sans-serif !important; }'})
+  await expectHeaderFits(panel, 'wide')
 }
 test('keeps every header button visible at each panel width', headerWidths)

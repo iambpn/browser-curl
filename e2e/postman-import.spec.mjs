@@ -1,7 +1,7 @@
 /** Import files through the real picker, persist new collections, and send through the existing request path. */
 import {appendFile, readFile} from 'node:fs/promises'
 import {test, expect} from './fixtures.mjs'
-import {click, echoedRequest, expectHidden, forkBase, expectText, expectValue, send, storedCollections, storedHistory} from './panel-helpers.mjs'
+import {click, echoedRequest, expectHidden, forkBase, expectText, expectValue, send, storedCollections, storedHistory, openCollections, rowAction} from './panel-helpers.mjs'
 
 async function capture(panel, name) {
   if (process.env.FACTORY_EVIDENCE !== '1') return
@@ -22,7 +22,7 @@ async function chooseFile(panel, buffer, name = 'collection.json') {
 async function importAndSend({extension, api}) {
   let panel = await extension.openPanel()
   await panel.setViewportSize({width: 420, height: 1100})
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   const source = (await readFile(new URL('./data/postman-v2.1.json', import.meta.url), 'utf8')).replaceAll('TEST_ORIGIN', api.origin)
   await chooseFile(panel, source)
   await expect(panel.locator('[data-collection-name]')).toHaveText(['Imported Widget API'])
@@ -79,8 +79,8 @@ async function importAndSend({extension, api}) {
   await expect(panel.locator('#request-error')).toContainText('“name”')
   await expect(panel.locator('#request-error')).toContainText('env “imported”')
   expect(api.requests).toHaveLength(count)
-  await click(panel, '#show-collections')
-  await panel.locator('.collection-row').filter({has: panel.locator('[data-collection-name]')}).getByRole('button', {name: 'Environments', exact: true}).last().click()
+  await openCollections(panel)
+  await rowAction(panel.locator('.collection-row').filter({has: panel.locator('[data-collection-name]')}).last(), 'Environments')
   await panel.locator('#env-base-name').fill('name')
   await click(panel, '#env-add-name')
   await expect(panel.locator('#env-base-name')).toHaveValue('')
@@ -110,7 +110,7 @@ async function importAndSend({extension, api}) {
   await extension.restart()
   panel = await extension.openPanel()
   await click(panel, '#clear-request')
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await expect(panel.locator('[data-collection-name]')).toHaveCount(2)
   await panel.locator('[data-open-collection-request]').filter({hasText: 'Health'}).last().click()
   await click(panel, '#auth-tab')
@@ -118,7 +118,7 @@ async function importAndSend({extension, api}) {
 }
 test('imports a v2.1 file as a new expanded collection, shows warnings, and sends with inherited auth and a collection env', importAndSend)
 
-test('sends imported object URLs with decoded query rows and preserved empty path segments', async ({extension, api}) => {
+test('sends imported object URLs with the query text of the file and preserved empty path segments', async ({extension, api}) => {
   const panel = await extension.openPanel()
   const origin = new URL(api.origin)
   const query = [
@@ -135,22 +135,22 @@ test('sends imported object URLs with decoded query rows and preserved empty pat
       }}}
     ]
   }
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await chooseFile(panel, JSON.stringify(source))
   for (const [name, path] of [['Raw object query', '/echo'], ['Reconstructed object URL', '//v1/widgets']]) {
     await panel.locator('[data-open-collection-request]').filter({hasText: name}).click()
     await click(panel, '#params-tab')
     const rows = panel.locator('#params-rows .entry-row')
     await expect(rows).toHaveCount(3)
-    await expect(rows.nth(0).locator('[data-field="value"]')).toHaveValue('hello world')
-    await expect(rows.nth(1).locator('[data-field="key"]')).toHaveValue('encoded key')
-    await expect(rows.nth(1).locator('[data-field="value"]')).toHaveValue('a+b&c=d')
+    await expect(rows.nth(0).locator('[data-field="value"]')).toHaveValue('hello%20world')
+    await expect(rows.nth(1).locator('[data-field="key"]')).toHaveValue('encoded%20key')
+    await expect(rows.nth(1).locator('[data-field="value"]')).toHaveValue('a%2Bb%26c%3Dd')
     await expect(rows.nth(2).locator('[data-field="enabled"]')).not.toBeChecked()
     await send(panel)
-    expect((await echoedRequest(panel)).url).toBe(`${path}?q=hello+world&encoded+key=a%2Bb%26c%3Dd`)
-    expect(api.requests.at(-1).url).toBe(`${path}?q=hello+world&encoded+key=a%2Bb%26c%3Dd`)
+    expect((await echoedRequest(panel)).url).toBe(`${path}?q=hello%20world&encoded%20key=a%2Bb%26c%3Dd`)
+    expect(api.requests.at(-1).url).toBe(`${path}?q=hello%20world&encoded%20key=a%2Bb%26c%3Dd`)
     await capture(panel, path === '/echo' ? 'postman-object-query-sent' : 'postman-empty-path-segment-sent')
-    await click(panel, '#show-collections')
+    await openCollections(panel)
   }
 })
 
@@ -162,7 +162,7 @@ test('imported raw URL references in disabled query rows do not block sending', 
       raw: `${api.origin}/echo?skip={{missing}}`, query: [{key: 'skip', value: '{{missing}}', disabled: true}]
     }}}]
   }
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await chooseFile(panel, JSON.stringify(source))
   await panel.locator('[data-open-collection-request]').click()
   await expect(panel.locator('#request-url')).toHaveValue(`${api.origin}/echo?skip={{missing}}`)
@@ -180,7 +180,7 @@ for (const [name, source, error] of [
 ]) {
   test(`rejects ${name} with a panel error and no new collection`, async ({extension}) => {
     const panel = await extension.openPanel()
-    await click(panel, '#show-collections')
+    await openCollections(panel)
     await chooseFile(panel, source, 'wrong-file.json')
     await expect(panel.locator('#collections-error')).toContainText(error)
     expect(await panel.evaluate(storedCollections)).toEqual({index: [], collections: []})
@@ -205,9 +205,9 @@ test('edits notes and examples and sends imported form fields through Chromium',
       {name: 'Upload', request: {method: 'POST', url, body: {mode: 'formdata', formdata}}}
     ]
   }
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await chooseFile(panel, JSON.stringify(source))
-  await panel.getByRole('button', {name: 'Description', exact: true}).click()
+  await rowAction(panel.locator('.collection-row').first(), 'Description')
   await expectValue(panel, '#level-notes', 'Original')
   await panel.locator('#level-notes').fill('Edited')
   await panel.screenshot({path: '.playwright/notes.png'})
@@ -218,8 +218,7 @@ test('edits notes and examples and sends imported form fields through Chromium',
   await click(panel, '#body-tab')
   await expectValue(panel, '#body-type', 'urlencoded')
   const firstField = panel.locator('#fields-rows .entry-row').first()
-  await firstField.locator('summary').click()
-  await firstField.locator('.row-notes textarea').fill('Search term')
+  await firstField.locator('[data-field="description"]').fill('Search term')
   await panel.locator('#form-fields').scrollIntoViewIfNeeded()
   await panel.screenshot({path: '.playwright/encoded.png'})
   await send(panel)
@@ -235,7 +234,7 @@ test('edits notes and examples and sends imported form fields through Chromium',
   await expect(panel.locator('#examples summary')).toHaveCount(2)
   await panel.locator('#examples summary').first().click()
   await panel.screenshot({path: '.playwright/docs.png'})
-  await click(panel, '#examples details:first-child button')
+  await click(panel, '#examples .example:first-child button')
   await click(panel, '#save-request')
   await expectText(panel, '#collection-save-status', 'Request saved to collection.')
   const saved = await panel.evaluate(storedCollections)
@@ -244,7 +243,7 @@ test('edits notes and examples and sends imported form fields through Chromium',
   expect(search.description).toBe('Edited request')
   expect(search.fields[0].description).toBe('Search term')
   expect(search.examples.map(({name}) => name)).toEqual(['Live search'])
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await requests.last().click()
   await expectHidden(panel, '#collections-dialog')
   await click(panel, '#body-tab')
@@ -283,10 +282,10 @@ test('keeps folder and field descriptions when editing query values and saving',
   const request = {name: 'List', request: {url, header}}
   const folder = {name: 'Lists', description: {content: 'Original notes'}, item: [request]}
   const collection = {info: {name: 'Utilities', schema}, item: [folder]}
-  await click(panel, '#show-collections')
+  await openCollections(panel)
   await chooseFile(panel, JSON.stringify(collection))
   const folderRow = panel.locator('.collection-row').filter({has: panel.locator('[data-folder-name]')})
-  await folderRow.getByRole('button', {name: 'Description'}).click()
+  await rowAction(folderRow, 'Description')
   await expectValue(panel, '#level-notes', 'Original notes')
   await panel.locator('#level-notes').fill('List endpoints')
   await click(panel, '#notes-form [type=submit]')
