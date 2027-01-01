@@ -38,6 +38,12 @@ window.fetch = function simulatedFetch(url, init) {
   return pending.promise
 }
 
+/** A browser event that never fires. The simulated network reports no request details. */
+const ignoredEvent = {
+  /** Accept a production listener without calling it. */
+  addListener() {}
+}
+
 window.chrome = {
   runtime: {
     id: sender.id, onConnect: connected, onMessage: messages,
@@ -162,10 +168,12 @@ window.chrome = {
     async updateSessionRules() {}
   },
   webRequest: {
-    onSendHeaders: {
-      /** Accept the production background's sent-header listener. The simulated network reports no headers. */
-      addListener() {}
-    }
+    onBeforeRequest: ignoredEvent,
+    onSendHeaders: ignoredEvent,
+    onHeadersReceived: ignoredEvent,
+    onBeforeRedirect: ignoredEvent,
+    onCompleted: ignoredEvent,
+    onErrorOccurred: ignoredEvent
   }
 }
 

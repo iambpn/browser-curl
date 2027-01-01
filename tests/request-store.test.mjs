@@ -36,6 +36,20 @@ async function draftRoundTrip() {
 }
 test('restores complete drafts and history previews without creating sent history', draftRoundTrip)
 
+/** Send requests from version 1.2.1 unchanged, although that version saved decoded parameter rows. */
+async function decodedRows() {
+  storage()
+  const url = 'https://example.test/?q=a%2Bb'
+  const params = [{enabled: true, key: 'q', value: 'a+b'}]
+  const editor = {...editorFixture(), url, params}
+  await saveWorkspace({draft: {editor}, preview: {editor}})
+  const {draft, preview} = await loadWorkspace()
+  await createSavedRequest({...savedFixture(), editor})
+  const saved = await loadSavedRequest(savedFixture().id)
+  for (const restored of [draft, preview, saved]) assert.equal(restored.editor.params[0].value, 'a%2Bb')
+}
+test('restores the query text of drafts and history from earlier versions', decodedRows)
+
 /** Retain full request payloads, inactive editor values, response headers, metadata, and text. */
 async function responseRoundTrip() {
   storage()

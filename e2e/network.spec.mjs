@@ -1,5 +1,6 @@
 /** Exercise the real background fetch, browser header rules, and response viewer against a loopback service. */
 import {test, expect} from './fixtures.mjs'
+import {TestHttpServer} from './http-server.mjs'
 import {
   addEntry, click, clipboardText, echoedRequest, expectHidden, expectText, expectVisible, fill, send,
   sessionRules, storedHistory
@@ -287,3 +288,63 @@ async function invalidDrafts({extension, api}) {
   expect(api.requests).toHaveLength(1)
 }
 test('keeps invalid requests unsent and recovers after correcting the form', invalidDrafts)
+
+/** Send typed headers again after a redirect only to the same host and port, and never send the extension's Origin. */
+async function redirectedHeaders({extension, api}) {
+  const otherPort = new TestHttpServer()
+  await otherPort.start()
+  try {
+    const origin = api.origin.replace('127.0.0.1', 'localhost')
+    const targets = [
+      {address: `${origin}/echo`, server: api, cookie: 'session=secret'},
+      {address: `${origin.replace('localhost', 'sub.localhost')}/echo`, server: api, cookie: undefined},
+      {address: `${otherPort.origin.replace('127.0.0.1', 'localhost')}/echo`, server: otherPort, cookie: undefined}
+    ]
+    const panel = await extension.openPanel()
+    await panel.locator('#request-method').selectOption('POST')
+    await addEntry(panel, 'headers', 'Cookie', 'session=secret')
+    for (const {address, server, cookie} of targets) {
+      await fill(panel, '#request-url', `${origin}/redirect-to?status=307&to=${encodeURIComponent(address)}`)
+      await send(panel)
+      const received = server.requests.at(-1)
+      expect([received.url, received.headers.host]).toEqual(['/echo', new URL(address).host])
+      expect(received.headers.cookie, address).toBe(cookie)
+      const note = `Cookie was not sent to ${new URL(address).origin}, because the redirect changed the host, port, or protocol.`
+      await expectText(panel, '#response-note', cookie ? '' : note)
+      expect(received.headers.origin, address).toBeUndefined()
+    }
+  } finally {
+    await otherPort.close()
+  }
+}
+test('sends typed headers after a redirect only to the same host and port', redirectedHeaders)
+
+/** Keep the typed headers of a running request away from a request to a subdomain or another port. */
+async function parallelHeaders({extension, api}) {
+  const otherPort = new TestHttpServer()
+  await otherPort.start()
+  try {
+    const origin = api.origin.replace('127.0.0.1', 'localhost')
+    const first = await extension.openPanel()
+    await fill(first, '#request-url', `${origin}/hold/first`)
+    await addEntry(first, 'headers', 'Cookie', 'session=secret')
+    const second = await extension.openPanel()
+    await click(second, '#clear-request')
+    await click(first, '#send-request')
+    await expect.poll(() => api.held.has('/hold/first')).toBe(true)
+    const others = [`${origin.replace('localhost', 'sub.localhost')}/echo`, `${otherPort.origin.replace('127.0.0.1', 'localhost')}/echo`]
+    for (const address of others) {
+      await fill(second, '#request-url', address)
+      await send(second)
+      const received = await echoedRequest(second)
+      expect(received.headers.host).toBe(new URL(address).host)
+      expect(received.headers.cookie, address).toBeUndefined()
+    }
+    expect(api.requests.find(({url}) => url === '/hold/first').headers.cookie).toBe('session=secret')
+    api.release('/hold/first')
+    await expectText(first, '#send-request', 'Send')
+  } finally {
+    await otherPort.close()
+  }
+}
+test('keeps the typed headers of a running request away from other hosts and ports', parallelHeaders)

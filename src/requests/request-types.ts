@@ -1,5 +1,7 @@
 /** Editable HTTP request values shared by request building, cURL import, and saved editor state. */
 
+import type {ProtocolOptions} from './protocol-settings'
+
 /** An editable query parameter or header. Disabled entries stay in the editor. */
 export interface RequestEntry {
   description?: string
@@ -31,5 +33,7 @@ export interface RequestDraft {
   bodyType: string
   fields?: RequestEntry[]
   uploads?: File[][]
+  /** The protocol settings that apply to this request, including inherited ones. */
+  protocol?: ProtocolOptions
   authorization: RequestAuthorization
 }

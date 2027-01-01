@@ -4,6 +4,7 @@
  * The sidebar loads this module only when the user pastes a cURL command, because the parser loads WebAssembly files.
  */
 import {toHarStringWarn} from 'curlconverter/dist/src/generators/har.js'
+import {editorUrlParts, readEditorQuery} from './editor-url.ts'
 import type {RequestAuthorization, RequestDraft, RequestEntry} from './request-types'
 
 /** One name and value pair in HAR data. */
@@ -131,12 +132,14 @@ export function importCurlCommand(command: string): CurlImport {
     const cookiePairs = request.cookies.map(({name, value}) => `${name}=${value}`)
     headers.push({enabled: true, key: 'Cookie', value: cookiePairs.join('; ')})
   }
-  const params = request.queryString.map(({name, value}) => ({enabled: true, key: name, value}))
+  const url = fullUrl(request)
+  const {search} = editorUrlParts(url)
+  const params = readEditorQuery(search).map(([key, value]) => ({enabled: true, key, value}))
   const body = bodyText(request)
 
   const draft: RequestDraft = {
     method: request.method.toUpperCase(),
-    url: fullUrl(request),
+    url,
     params,
     headers,
     body,

@@ -28,7 +28,7 @@ function queryParameters() {
       {enabled: true, key: '', value: 'ignored'}
     ]
   }))
-  assert.equal(request.url.href, 'https://example.com/api?tag=hello+world&tag=a%26b')
+  assert.equal(request.url.href, 'https://example.com/api?tag=hello%20world&tag=a%26b')
   assert.equal(request.init.body, undefined)
   assert.equal(request.init.credentials, 'omit')
 }
@@ -150,14 +150,14 @@ test('sends an API key in the selected header', apiKeyHeader)
 function apiKeyQuery() {
   const apiDraft = draft({
     params: [
-      {enabled: true, key: 'api_key', value: 'old-key'},
-      {enabled: true, key: 'page', value: '2'}
+      {enabled: true, key: 'api%5Fkey', value: 'old-key'},
+      {enabled: true, key: 'page', value: '2'},
+      {enabled: true, key: 'api_key', value: 'older-key'}
     ],
     authorization: {type: 'api-key', key: 'api_key', value: 'a+b & c', location: 'query'}
   })
   const request = buildRequest(apiDraft)
-  assert.deepEqual(request.url.searchParams.getAll('api_key'), ['a+b & c'])
-  assert.equal(request.url.searchParams.get('page'), '2')
+  assert.equal(request.url.search, '?api_key=a%2Bb+%26+c&page=2')
   assert.equal(request.init.headers.has('api_key'), false)
 }
 test('sends query API keys without duplicating existing keys', apiKeyQuery)

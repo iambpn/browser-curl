@@ -116,3 +116,19 @@ test('reading an already migrated collection stays available while a collection 
     assert.deepEqual(await loadCollection('current'), collection)
   })
 })
+
+/** Load and export nested requests from version 1.2.1 with the query text of their URLs. */
+async function decodedRows() {
+  const fixture = storage()
+  const editor = {
+    name: 'Old', method: 'GET', url: 'https://example.com/?q=a%2Bb', params: [{enabled: true, key: 'q', value: 'a+b'}],
+    headers: [], body: '', bodyType: 'json', authType: 'none', authValues: {}
+  }
+  const folder = {id: 'folder', name: 'Folder', requests: [{id: 'request', editor}]}
+  fixture.values.set(`${COLLECTION_KEY_PREFIX}old`, {id: 'old', name: 'Old', requests: [folder]})
+  const collection = await loadCollection('old')
+  assert.equal(collection.requests[0].requests[0].editor.params[0].value, 'a%2Bb')
+  const {json} = await exportCollection('old')
+  assert.equal(JSON.parse(json).item[0].item[0].request.url.raw, editor.url)
+}
+test('restores the query text of collection requests from earlier versions', decodedRows)

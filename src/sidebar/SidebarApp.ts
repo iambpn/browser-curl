@@ -1,14 +1,17 @@
 /** The sidebar's request editor and response viewer. */
 import {RequestDocs} from './RequestDocs'
+import {ProtocolSettingsPanel} from './ProtocolSettingsPanel'
 import {controlSavedRequest, sendThroughBackground} from '../requests/background-client'
 import type {CurlImport} from '../requests/curl-import'
-import {buildRequest} from '../requests/request'
+import {buildRequest, isContentTypeOff} from '../requests/request'
+import {readProtocolOptions, resolveProtocolSettings} from '../requests/protocol-settings'
+import type {ProtocolLevel} from '../requests/protocol-settings'
 import {formatRequestLog} from '../requests/request-log'
-import {editorUrlParts, encodeEditorParameter} from '../requests/editor-url'
+import {editorQueryParameter, editorUrlParts, readEditorQuery} from '../requests/editor-url'
 import {formatResponse, formatSize} from '../responses/format-response'
 import type {RequestAuthorization, RequestDraft, RequestEntry} from '../requests/request-types'
 import {loadResponseHeight, saveResponseHeight} from '../responses/response-height'
-import type {HeaderPair, HttpRequestPayload, HttpResponsePayload} from '../requests/http-messages'
+import type {HeaderPair, HttpRequestPayload, HttpResponsePayload, WithheldHeaders} from '../requests/http-messages'
 import type {HttpResultMessage} from '../requests/http-messages'
 import {
   HISTORY_INDEX_KEY, HISTORY_KEY_PREFIX, listHistorySummaries, loadSavedRequest, loadWorkspace, saveWorkspace
@@ -19,7 +22,7 @@ import {JsonBodyEditor} from './JsonBodyEditor'
 import {isJsonText, jsonNodes} from '../shared/json-highlight'
 import {requestEnvSuggestions} from '../env/suggestions'
 import type {EnvSuggestion} from '../env/suggestions'
-import {COLLECTION_KEY_PREFIX, chooseCollectionEnv, findCollectionLevel, findCollectionRequest, loadCollection} from '../collections/collection-store'
+import {COLLECTION_KEY_PREFIX, chooseCollectionEnv, findCollectionLevel, findCollectionRequest, inheritedProtocolLevels, loadCollection} from '../collections/collection-store'
 import {requestDiskSync} from '../collections/disk-sync'
 import {collectionEnvs, destinationEnvChain, pickerOptions, requestEnvChain, resolveEditor} from '../env/env'
 import {resolveRequestName} from '../history/request-state'
@@ -86,11 +89,14 @@ function editorStateFromDraft(draft: RequestDraft): EditorState {
   }
 }
 
-/** Encode a multipart body for the JSON port. History receives only a readable field list. */
+/**
+ * Encode a multipart body for the JSON port. History receives only a readable field list.
+ * The payload gets the multipart Content-Type, unless the request turns that header off.
+ */
 async function prepareMultipart(form: FormData, payload: HttpRequestPayload): Promise<Uint8Array> {
   const response = new Response(form)
   const contentType = response.headers.get('content-type')!
-  payload.headers.push(['content-type', contentType])
+  if (!isContentTypeOff(payload.protocol)) payload.headers.push(['content-type', contentType])
   const lines = []
   for (const [key, value] of form) {
     const display = typeof value === 'string' ? value : value.name
@@ -100,13 +106,22 @@ async function prepareMultipart(form: FormData, payload: HttpRequestPayload): Pr
   return response.bytes()
 }
 
-/** Convert the built fetch() values into plain data for the background script. */
-function toPayload(request: {url: URL; init: RequestInit}): HttpRequestPayload {
+/**
+ * Convert the built fetch() values into plain data for the background script.
+ * The payload names an API key header, because redirects to another host must not repeat it.
+ */
+function toPayload(request: {url: URL; init: RequestInit}, draft: RequestDraft): HttpRequestPayload {
   const headers: HeaderPair[] = []
   const requestHeaders = request.init.headers as Headers
   for (const [name, value] of requestHeaders) headers.push([name, value])
   const body = typeof request.init.body === 'string' ? request.init.body : undefined
-  return {method: request.init.method ?? 'GET', url: request.url.href, headers, body}
+  const payload: HttpRequestPayload = {method: request.init.method ?? 'GET', url: request.url.href, headers, body}
+  if (draft.protocol) payload.protocol = draft.protocol
+  const {authorization} = draft
+  if (authorization.type === 'api-key' && authorization.location === 'header') {
+    payload.credentialHeaders = [authorization.key.trim()]
+  }
+  return payload
 }
 
 /** Show a lowercase header name in its usual form, such as Content-Length for content-length. */
@@ -114,6 +129,14 @@ function displayHeaderName(name: string): string {
   const words = name.split('-')
   const capitalized = words.map((word) => word.charAt(0).toUpperCase() + word.slice(1))
   return capitalized.join('-')
+}
+
+/** Explain which credential headers a redirect did not send, and to which address. */
+function withheldHeadersNote({names, origin}: WithheldHeaders): string {
+  const displayNames = names.map(displayHeaderName)
+  const list = new Intl.ListFormat('en').format(displayNames)
+  const verb = names.length === 1 ? 'was' : 'were'
+  return `${list} ${verb} not sent to ${origin}, because the redirect changed the host, port, or protocol.`
 }
 
 /** Keep the first line of a parser error. Later lines point at the command text with ^ marks. */
@@ -151,6 +174,7 @@ function bodyPlaceholder(response: HttpResponsePayload): string | undefined {
     const mediaType = responseMediaType(response)
     return `(binary body not shown: ${size} of ${mediaType})`
   }
+  if (response.redirectTarget !== undefined) return '(body not available: the browser does not provide the body of a redirect)'
   if (response.isBodyOmitted) {
     return `(body not saved in history: ${size} is larger than the history size limit in Settings)`
   }
@@ -173,6 +197,7 @@ class SidebarApp {
   private method = element<HTMLSelectElement>('#request-method')
   private send = element<HTMLButtonElement>('#send-request')
   private docs = new RequestDocs(() => this.persistWorkspace())
+  private settings = new ProtocolSettingsPanel(() => this.persistWorkspace())
   private body = element<HTMLTextAreaElement>('#request-body')
   private bodyType = element<HTMLSelectElement>('#body-type')
   private bodyColors = new JsonBodyEditor(this.body, () => this.bodyType.value === 'json')
@@ -209,6 +234,7 @@ class SidebarApp {
   private preparingSend = false
   private editorRevision = 0
   private collectionHeadingRevision = 0
+  private inheritedSettingsRevision = 0
   private responseId: string | undefined
   private responseRevision = 0
   private runningId: string | undefined
@@ -439,7 +465,8 @@ class SidebarApp {
     } else {
       this.resetResponse()
       this.showError(result.message)
-      this.responseNote.textContent = 'No response received.'
+      const withheldNotes = result.withheldHeaders?.map(withheldHeadersNote) ?? []
+      this.responseNote.textContent = ['No response received.', ...withheldNotes].join(' ')
       this.responseNote.hidden = false
       this.responseEmpty.hidden = true
       this.responseTools.hidden = false
@@ -629,8 +656,10 @@ class SidebarApp {
   /**
    * Resolve the collection name from storage so restored and renamed collections show their current names.
    * Save as appears only for a request saved in a collection; Save already asks for a destination otherwise.
+   * This also refreshes the settings that the request inherits from the collection.
    */
   private async updateCollectionHeading(): Promise<void> {
+    void this.updateInheritedSettings()
     const revision = ++this.collectionHeadingRevision
     const heading = element('#request-collection')
     const picker = element<HTMLSelectElement>('#env-picker')
@@ -663,6 +692,22 @@ class SidebarApp {
     } catch {
       // Keep the editor usable when the collection name cannot be read; Save reports storage failures.
     }
+  }
+
+  /** Show the protocol settings that the request, history source, or destination inherits from its collection. */
+  private async updateInheritedSettings(): Promise<void> {
+    const revision = ++this.inheritedSettingsRevision
+    const source = this.envSource()
+    let levels: ProtocolLevel[] = []
+    if (source) {
+      try {
+        const collection = await loadCollection(source.collectionId)
+        if (collection) levels = inheritedProtocolLevels(collection, source.levelId ?? collection.id)
+      } catch {
+        this.showStorageError('Could not read the settings of this collection. Reopen the panel to try again.')
+      }
+    }
+    if (revision === this.inheritedSettingsRevision && !this.disposed) this.settings.setInherited(levels)
   }
 
   /** Read the unsaved destination for Save without treating it as an existing API link. */
@@ -760,7 +805,10 @@ class SidebarApp {
   private handleStorageChange = (changes: Record<string, chrome.storage.StorageChange>, area: string): void => {
     if (area !== 'local' || this.disposed) return
     const envLink = this.envSource()
-    if (envLink && changes[COLLECTION_KEY_PREFIX + envLink.collectionId]) this.envAutocomplete.close()
+    if (envLink && changes[COLLECTION_KEY_PREFIX + envLink.collectionId]) {
+      this.envAutocomplete.close()
+      void this.updateInheritedSettings()
+    }
     const collectionId = this.collectionRequest?.collectionId ?? this.collectionDestination?.collectionId
     if (collectionId && changes[COLLECTION_KEY_PREFIX + collectionId]) {
       void this.updateCollectionHeading()
@@ -902,9 +950,7 @@ class SidebarApp {
       else active.push(entry)
     }
     element('#params-rows').replaceChildren()
-    // A reference's name can itself contain query delimiters; decode it as one key or value.
-    const params = new URLSearchParams(search.replace(/\{\{[^{}]*\}\}/g, encodeURIComponent))
-    for (const [key, value] of params) {
+    for (const [key, value] of readEditorQuery(search)) {
       const index = active.findIndex((entry) => entry.key === key)
       const previous = index < 0 ? undefined : active.splice(index, 1)[0]
       this.addRow('params', {enabled: true, key, value, description: previous?.description})
@@ -997,6 +1043,7 @@ class SidebarApp {
     for (const [id, field] of this.authFields) authValues[id] = field.value
     return {
       ...this.docs.read(),
+      ...this.settings.read(),
       ...this.formState(),
       name: this.nameInput.hidden ? this.requestName : this.nameInput.value.trim(),
       method: this.method.value,
@@ -1042,6 +1089,7 @@ class SidebarApp {
     this.replaceRows('params', state.params)
     this.replaceRows('headers', state.headers)
     this.docs.load(state)
+    this.settings.load(state)
     this.replaceRows('fields', state.fields ?? [])
     this.body.value = state.body
     this.bodyType.value = state.bodyType
@@ -1073,7 +1121,7 @@ class SidebarApp {
     if (!address.trim()) return
     const query = this.readRows('params')
       .filter((entry) => entry.enabled && entry.key.trim())
-      .map((entry) => `${encodeEditorParameter(entry.key)}=${encodeEditorParameter(entry.value)}`)
+      .map(editorQueryParameter)
       .join('&')
     this.lastUrlSearch = query ? `?${query}` : ''
     this.url.value = address + this.lastUrlSearch + hash
@@ -1104,7 +1152,10 @@ class SidebarApp {
   private handleEditorClick = (event: MouseEvent): void => {
     const target = event.target as HTMLElement
     const tab = target.closest<HTMLButtonElement>('[role="tab"]')
-    if (tab) this.selectTab(tab)
+    if (tab) {
+      this.selectTab(tab)
+      tab.scrollIntoView({block: 'nearest', inline: 'nearest'})
+    }
     const add = target.closest<HTMLButtonElement>('[data-add]')
     if (add) {
       this.addRow(add.dataset.add!, undefined, true)
@@ -1391,6 +1442,7 @@ class SidebarApp {
       const link = this.collectionRequest ?? this.historySource
       const source = this.envSource()
       let resolved = editor
+      let levels: ProtocolLevel[] = []
       let existingLink: CollectionRequestLink | undefined
       let existingDestination: CollectionDestination | undefined
       if (source) {
@@ -1404,6 +1456,7 @@ class SidebarApp {
         if (collection && chain) {
           existingLink = link
           existingDestination = link ? undefined : this.collectionDestination
+          levels = inheritedProtocolLevels(collection, sourceId!)
           const result = resolveEditor(chain, collection.chosenEnv ?? null, editor)
           if (result.missing) {
             const names = result.missing.map((name) => `“${name}”`).join(', ')
@@ -1414,12 +1467,14 @@ class SidebarApp {
         }
       }
       if (this.disposed) return
+      const protocolSettings = resolveProtocolSettings(editor.protocolSettings, levels)
       const draft: RequestDraft = {
         ...resolved, uploads,
-        authorization: this.readAuthorization(resolved)
+        authorization: this.readAuthorization(resolved),
+        protocol: readProtocolOptions(protocolSettings)
       }
       const request = buildRequest(draft)
-      const payload = toPayload(request)
+      const payload = toPayload(request, draft)
       const body = request.init.body
       const multipart = body instanceof FormData ? await prepareMultipart(body, payload) : undefined
       if (this.disposed) return
@@ -1488,9 +1543,13 @@ class SidebarApp {
     urlElement.title = response.url
   }
 
-  /** Tell the user which entered headers the browser did not send, and when the body is incomplete. */
+  /** Tell the user about a redirect that was not followed, headers that were not sent, and an incomplete body. */
   private showResponseNotes(response: HttpResponsePayload): void {
     const notes: string[] = []
+    if (response.redirectTarget !== undefined) {
+      notes.push(`Follow redirects is off in the Settings tab. The server redirects to ${response.redirectTarget}.`)
+    }
+    for (const withheld of response.withheldHeaders ?? []) notes.push(withheldHeadersNote(withheld))
     if (response.skippedHeaders.length) {
       const displayNames = response.skippedHeaders.map(displayHeaderName)
       notes.push(`Not sent, because the browser sets these headers: ${displayNames.join(', ')}.`)

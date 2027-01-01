@@ -1,5 +1,6 @@
 /** Persistent editor values and sent requests, including credentials entered by the user. */
 import type {RequestEntry} from '../requests/request-types'
+import type {ProtocolSettings} from '../requests/protocol-settings'
 import type {HttpRequestPayload, HttpResultMessage} from '../requests/http-messages'
 
 /** Postman examples retain their original response metadata for export. */
@@ -24,6 +25,8 @@ export interface EditorState {
   description?: string
   itemDescription?: string
   examples?: SavedExample[]
+  /** The request's own protocol settings by Postman name, without inherited ones. Unknown names are kept for export. */
+  protocolSettings?: ProtocolSettings
   authType: string
   authValues: Record<string, string>
 }

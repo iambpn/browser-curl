@@ -95,7 +95,7 @@ test('reads string URLs and raw object URLs as text and keeps disabled query and
     const editor = importedRequest({url})
     assert.equal(editor.url, '{{baseUrl}}/search?q={{term}}&tag=a%20b')
     assert.deepEqual(editor.params, [
-      {enabled: true, key: 'q', value: '{{term}}'}, {enabled: true, key: 'tag', value: 'a b'}
+      {enabled: true, key: 'q', value: '{{term}}'}, {enabled: true, key: 'tag', value: 'a%20b'}
     ])
   }
   const editor = importedRequest({
@@ -117,7 +117,7 @@ test('builds object URLs without raw from protocol, host, port, path, and enable
   assert.equal(importedRequest('https://example.com/short?q=yes').params[0].value, 'yes')
 })
 
-test('normalizes query keys and values consistently across string and object URLs before sending', () => {
+test('keeps query keys and values as the file holds them across string and object URLs', () => {
   const query = [
     {key: 'search%20term', value: 'hello%20world'},
     {key: 'plus+key', value: 'a%2Bb+c'},
@@ -139,9 +139,9 @@ test('normalizes query keys and values consistently across string and object URL
     const editor = importedRequest({url})
     assert.equal(editor.url, raw)
     assert.deepEqual(editor.params.filter((row) => row.enabled), expected.params)
-    if (url.query) assert.deepEqual(editor.params.at(-1), {enabled: false, key: 'off key', value: 'off value'})
+    if (url.query) assert.deepEqual(editor.params.at(-1), {enabled: false, key: 'off%20key', value: 'off%20value'})
     const sent = buildRequest({...editor, authorization: {type: 'none'}}).url
-    assert.equal(sent.href, buildRequest({...expected, authorization: {type: 'none'}}).url.href)
+    assert.equal(sent.href, new URL(raw).href)
     assert.equal(sent.searchParams.get('search term'), 'hello world')
     assert.equal(sent.searchParams.get('reserved'), 'a&b=c#d')
     assert.equal(sent.searchParams.get('percent'), '%20')
@@ -275,7 +275,7 @@ test('keeps descriptions and examples while warning about scripts and protocol s
   assert.equal(editor.examples[0].name, 'Example')
   assert.equal(second.editor.examples[0].name, 'Other example')
   assert.match(warnings[0], /Scripts and events.*Example API/)
-  assert.match(warnings[1], /Protocol profile settings/)
+  assert.match(warnings[1], /^The protocol setting disableBodyPruning is kept for export but not applied for: Example API \/ Folder \/ First\.$/)
   const output = exportPostmanCollection(collection)
   const imported = importPostmanCollection(output.json)
   assert.deepEqual(imported.collection.requests[0].requests[0].editor.examples, editor.examples)

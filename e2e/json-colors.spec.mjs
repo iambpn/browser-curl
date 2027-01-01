@@ -106,12 +106,14 @@ test('edits a multiline description in its column and restores it', async ({exte
   await expectValue(panel, '#params-rows [data-field="description"]', 'Page number\nstarts at one')
 })
 
-test('places the Docs tab at the right edge', async ({extension}) => {
+test('places the Docs and Settings icons at the right edge', async ({extension}) => {
   const panel = await extension.openPanel()
   await panel.setViewportSize({width: 420, height: 900})
   const list = await panel.locator('.request-tabs').boundingBox()
   const docs = await panel.locator('#docs-tab').boundingBox()
-  expect(Math.abs(list.x + list.width - (docs.x + docs.width))).toBeLessThan(1)
+  const settings = await panel.locator('#protocol-tab').boundingBox()
+  expect(Math.abs(list.x + list.width - (settings.x + settings.width))).toBeLessThan(1)
+  expect(settings.x - (docs.x + docs.width)).toBeLessThan(5)
 })
 
 test('keeps the request description at its first size or taller', async ({extension}) => {

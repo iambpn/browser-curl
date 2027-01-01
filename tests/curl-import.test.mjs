@@ -16,7 +16,7 @@ function devToolsCommand() {
   assert.equal(draft.url, 'https://api.example.com/v1/users?page=2&tag=a+b')
   assert.deepEqual(draft.params, [
     {enabled: true, key: 'page', value: '2'},
-    {enabled: true, key: 'tag', value: 'a b'}
+    {enabled: true, key: 'tag', value: 'a+b'}
   ])
   assert.deepEqual(draft.headers, [
     {enabled: true, key: 'Content-Type', value: 'application/json'},

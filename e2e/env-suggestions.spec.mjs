@@ -83,7 +83,7 @@ async function requestFieldsWorkflow({extension}) {
     await expect(field).toBeFocused()
     await expect(list).toBeHidden()
   }
-  await expect(panel.locator('#request-url')).toHaveValue('https://example.test/items?before+{{token}}=before+{{token}}')
+  await expect(panel.locator('#request-url')).toHaveValue('https://example.test/items?before {{token}}=before {{token}}')
   await savedWorkspaceWith(panel, 'body', 'before {{token}}')
   /** Wait for the last field's debounce instead of observing an earlier body save. */
   async function savedToken() {
