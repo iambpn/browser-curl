@@ -489,7 +489,7 @@ h1, h2, h3, p {
 }
 
 /* In a narrow panel, New request shows only its plus icon so the header fits on one line. */
-@media (max-width: 540px) {
+@media (max-width: 600px) {
   .app-header {
     padding-left: 14px;
     padding-right: 14px;
@@ -996,7 +996,7 @@ main {
   white-space: nowrap;
 }
 
-@media (max-width: 450px) {
+@media (max-width: 500px) {
   .app-header {
     height: auto;
     min-height: 64px;
@@ -1815,7 +1815,10 @@ kbd {
     padding-right: 14px;
     font-size: 8px;
   }
+}
 
+/* In a very narrow panel, smaller header buttons fit on one line. */
+@media (max-width: 350px) {
   .header-actions {
     gap: 4px;
   }
@@ -1823,6 +1826,10 @@ kbd {
   .header-actions .history-button {
     padding-left: 6px;
     padding-right: 6px;
+  }
+
+  #show-history svg {
+    display: none;
   }
 }
 
