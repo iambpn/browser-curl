@@ -2,59 +2,9 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {createChromiumHeaderRuleRunner, createFirefoxHeaderRuleRunner} from '../src/requests/header-rules.ts'
-import {createHttpRequestHandlers} from '../src/requests/http-runner.ts'
-import {HTTP_REQUEST_PORT, REQUEST_TIMEOUT_MS} from '../src/requests/http-messages.ts'
+import {REQUEST_TIMEOUT_MS} from '../src/requests/http-messages.ts'
 import {nextRedirectHop, withheldCredentials} from '../src/requests/redirects.ts'
-import {extensionEvent, savedFixture, storageFixture} from './helpers/extension-storage.mjs'
-
-/** Create an opaque redirect, which is what fetch() returns for a redirect that it does not follow. */
-function opaqueRedirect() {
-  return Object.defineProperty(new Response(null), 'type', {value: 'opaqueredirect'})
-}
-
-/**
- * Send one request through the background with scripted server answers.
- * Each step is a redirect report, a Response, or a function that returns one of them.
- * The function receives the fetch options and the options of the header rule runner.
- */
-function startChain(context, steps, request = {}) {
-  const storage = storageFixture()
-  globalThis.chrome = storage.chrome
-  const sent = []
-  let options
-  /** Record the header rules of each request and remember its redirect receiver. */
-  function runner(_url, ruleHeaders, send, _record, runnerOptions) {
-    options = {...runnerOptions, ruleHeaders}
-    return send([])
-  }
-  /** Answer each request with the next step and record what was sent. */
-  async function fetch(url, init) {
-    const step = steps[sent.length]
-    sent.push({
-      url: url.href, method: init.method, body: init.body, headers: Object.fromEntries(init.headers),
-      rules: Object.fromEntries(options.ruleHeaders), removed: options.removedHeaders, redirect: init.redirect
-    })
-    const answer = typeof step === 'function' ? await step(init, options) : step
-    if (answer instanceof Response) return answer
-    options.recordRedirect({statusText: 'Found', headers: [['location', answer.location]], isInternal: false, ...answer})
-    return opaqueRedirect()
-  }
-  context.mock.method(globalThis, 'fetch', fetch)
-  const {handleHttpPort, handleControlMessage} = createHttpRequestHandlers(runner)
-  const reply = Promise.withResolvers()
-  const port = {
-    name: HTTP_REQUEST_PORT,
-    sender: {id: 'test-extension', url: 'chrome-extension://test-extension/sidebar/index.html'},
-    onMessage: extensionEvent(), onDisconnect: extensionEvent(), postMessage: reply.resolve,
-    /** Accept the background's disconnect after the reply. */
-    disconnect() {}
-  }
-  handleHttpPort(port)
-  const saved = savedFixture()
-  const payload = {...saved.request, url: 'https://a.test/start', ...request}
-  port.onMessage.emit({type: 'send', id: saved.id, editor: saved.editor, request: payload})
-  return {sent, result: reply.promise, handleControlMessage, sender: port.sender, id: saved.id}
-}
+import {startChain} from './helpers/request-chain.mjs'
 
 /** Follow redirects in BrowserCurl for a request without settings, and name each credential that a redirect leaves out. */
 async function defaultRequest(context) {
@@ -311,7 +261,7 @@ async function firefoxRunner() {
     return change.requestHeaders
   }
   const headers = await run(new URL('https://a.test/'), [['user-agent', 'typed']], send, () => {}, {
-    removedHeaders: ['accept'], recordRedirect: (redirect) => redirects.push(redirect)
+    removedHeaders: ['accept'], recordResponse: (redirect) => redirects.push(redirect)
   })
   assert.deepEqual(headers, [{name: 'X-A', value: '1'}, {name: 'user-agent', value: 'typed'}])
   assert.deepEqual(redirects, [
@@ -354,7 +304,7 @@ async function promptFailure(context) {
   context.mock.timers.enable({apis: ['setTimeout', 'setInterval']})
   /** Fail like fetch() does, after the browser reported the failure. */
   function offline(_init, options) {
-    options.recordRedirect(undefined)
+    options.recordResponse(undefined)
     throw new TypeError('Failed to fetch')
   }
   const {result} = startChain(context, [offline], {protocol: {maxRedirects: 5}})
@@ -406,7 +356,7 @@ async function chromiumBinaryLocation() {
     listeners.onHeadersReceived({requestId: '1', statusCode: 302, responseHeaders: [{name: 'location', binaryValue: buffer}]})
     listeners.onHeadersReceived({requestId: '1', statusCode: 302, responseHeaders: [{name: 'Location', value: '/\u00e9'}]})
   }
-  await listeners.run(new URL('https://a.test/'), [], send, () => {}, {recordRedirect: (redirect) => redirects.push(redirect)})
+  await listeners.run(new URL('https://a.test/'), [], send, () => {}, {recordResponse: (redirect) => redirects.push(redirect)})
   assert.deepEqual(redirects.map(({location, isInternal}) => [location, isInternal]), [['/%E9', false], ['/\u00e9', false]])
 }
 test('reads a redirect address that is not UTF-8 with simulated Chromium events', chromiumBinaryLocation)

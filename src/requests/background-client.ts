@@ -1,5 +1,6 @@
 /** Send requests through the background script, which has host access and is not limited by CORS. */
 import {HTTP_REQUEST_PORT} from './http-messages'
+import {askBackground} from '../shared/messaging'
 import type {
   HttpRequestPayload,
   HttpControlMessage,
@@ -11,12 +12,13 @@ import type {SentEditorState} from '../history/request-state'
 
 /**
  * Send one request and wait for the complete response.
- * Closing the panel detaches this client. The background still stores the complete result.
+ * Closing the panel detaches this client. The background still stores the complete result, except for a private window.
  */
 export function sendThroughBackground(
   request: HttpRequestPayload,
   editor: SentEditorState,
   id: string,
+  isPrivate: boolean,
   multipart?: Uint8Array
 ): Promise<HttpResultMessage> {
   /** Connect a port for this request and settle the promise with its first result. */
@@ -51,7 +53,7 @@ export function sendThroughBackground(
 
     port.onMessage.addListener(handleResult)
     port.onDisconnect.addListener(handleDisconnect)
-    const message: HttpSendMessage = {type: 'send', id, editor, request}
+    const message: HttpSendMessage = {type: 'send', id, editor, request, isPrivate}
     try {
       if (multipart) {
         message.multipartBytes = multipart.byteLength
@@ -79,18 +81,6 @@ function sendUpload(port: chrome.runtime.Port, bytes: Uint8Array): void {
 }
 
 /** Cancel by saved ID or delete history through the background's serialized operations. */
-export function controlSavedRequest(message: HttpControlMessage): Promise<void> {
-  /** Await a trusted background response and expose messaging and storage failures. */
-  function send(resolve: () => void, reject: (error: Error) => void): void {
-    /** Check the runtime error while it is available inside the callback. */
-    function finish(result: {error?: string} | undefined): void {
-      const messageError = chrome.runtime.lastError?.message
-      const error = messageError ?? result?.error
-      if (error) reject(new Error(error))
-      else if (!result) reject(new Error('The background script did not respond. Try again.'))
-      else resolve()
-    }
-    chrome.runtime.sendMessage(message, finish)
-  }
-  return new Promise(send)
+export async function controlSavedRequest(message: HttpControlMessage): Promise<void> {
+  await askBackground(message)
 }

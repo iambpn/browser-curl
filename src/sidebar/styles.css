@@ -489,7 +489,7 @@ h1, h2, h3, p {
 }
 
 /* In a narrow panel, New request shows only its plus icon so the header fits on one line. */
-@media (max-width: 530px) {
+@media (max-width: 600px) {
   .app-header {
     padding-left: 14px;
     padding-right: 14px;
@@ -765,6 +765,47 @@ main {
   margin-top: 10dvh;
 }
 
+.cookie-item {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  padding: 15px 18px;
+}
+
+.cookie-pair {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.cookie-name,
+.cookie-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cookie-name {
+  flex-shrink: 0;
+  max-width: 50%;
+  font-weight: 600;
+}
+
+.cookie-value {
+  font: 11px ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.cookie-details {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .collections-toolbar,
 .collection-item-form {
   padding: 12px 18px;
@@ -955,7 +996,7 @@ main {
   white-space: nowrap;
 }
 
-@media (max-width: 435px) {
+@media (max-width: 500px) {
   .app-header {
     height: auto;
     min-height: 64px;
@@ -1774,7 +1815,22 @@ kbd {
     padding-right: 14px;
     font-size: 8px;
   }
+}
 
+/* In a very narrow panel, smaller header buttons fit on one line. */
+@media (max-width: 350px) {
+  .header-actions {
+    gap: 4px;
+  }
+
+  .header-actions .history-button {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  #show-history svg {
+    display: none;
+  }
 }
 
 @media (prefers-color-scheme: dark) {

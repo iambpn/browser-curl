@@ -24,6 +24,8 @@ export interface ProtocolOptions {
   followAuthorizationHeader?: true
   /** True when only the first request sends the Referer header. */
   removeRefererHeaderOnRedirect?: true
+  /** True when the request sends no saved cookies and saves no cookies from its responses. */
+  disableCookies?: true
   /** Lowercase names of the automatic headers to leave out. */
   disabledHeaders?: string[]
 }
@@ -41,14 +43,15 @@ export const DISABLED_HEADERS_SETTING = 'disabledSystemHeaders'
 /**
  * The on/off settings that BrowserCurl applies, with their defaults.
  * Use followRedirects to follow redirects, followOriginalHttpMethod to keep the method and body on redirects,
- * followAuthorizationHeader to send Authorization to another origin, and removeRefererHeaderOnRedirect to send Referer
- * only once.
+ * followAuthorizationHeader to send Authorization to another origin, removeRefererHeaderOnRedirect to send Referer
+ * only once, and disableCookies to leave the saved cookies alone.
  */
 export const BOOLEAN_SETTING_DEFAULTS = new Map<string, boolean>([
   ['followRedirects', true],
   ['followOriginalHttpMethod', false],
   ['followAuthorizationHeader', false],
-  ['removeRefererHeaderOnRedirect', false]
+  ['removeRefererHeaderOnRedirect', false],
+  ['disableCookies', false]
 ])
 
 /** Headers that the network stack adds after every point where an extension can remove them. */
@@ -62,7 +65,6 @@ const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9a-z-]+$/i
 /** Reasons for known Postman settings that a browser extension cannot apply. */
 const UNAPPLIED_REASONS = new Map<string, string>([
   ['disableBodyPruning', 'GET and HEAD requests do not send a body.'],
-  ['disableCookies', 'BrowserCurl never sends the cookies that the browser saved.'],
   ['disableUrlEncoding', 'The browser always encodes spaces, quotes, and letters such as é, and leaves other text as entered.'],
   ['insecureHTTPParser', 'The browser reads HTTP responses itself.'],
   ['protocolVersion', 'The browser selects the HTTP version.'],
@@ -143,6 +145,7 @@ export function readProtocolOptions(settings: ProtocolSettings): ProtocolOptions
   if (settingValue(settings, 'followOriginalHttpMethod') === true) options.followOriginalHttpMethod = true
   if (settingValue(settings, 'followAuthorizationHeader') === true) options.followAuthorizationHeader = true
   if (settingValue(settings, 'removeRefererHeaderOnRedirect') === true) options.removeRefererHeaderOnRedirect = true
+  if (settingValue(settings, 'disableCookies') === true) options.disableCookies = true
   const maxRedirects = settingValue(settings, 'maxRedirects')
   if (isRedirectLimit(maxRedirects)) options.maxRedirects = maxRedirects
   const disabledHeaders = disabledHeaderNames(settings)

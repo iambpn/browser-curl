@@ -24,13 +24,17 @@ export interface RedirectHop {
   body?: string | Blob
 }
 
-/** A redirect that the browser reported for one request. */
-export interface ReportedRedirect {
+/** The response that the browser reported for one request. fetch() hides parts of it, such as Set-Cookie. */
+export interface ReportedResponse {
   status: number
   statusText: string
+  /** Names are lowercase. Each Set-Cookie value has its own pair. */
   headers: HeaderPair[]
-  /** The Location value, or the full address for a redirect that the browser made itself. */
-  location: string
+  /**
+   * The Location value of a redirect, or the full address for a redirect that the browser made itself.
+   * Missing for every other response, and for a redirect status without a Location header.
+   */
+  location?: string
   /** True when the browser changed the address before it sent anything, such as from http to https. */
   isInternal: boolean
 }

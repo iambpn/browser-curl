@@ -250,7 +250,7 @@ function headerFits() {
 
 /** Check the header at the widths where its layout changes and between them. */
 async function expectHeaderFits(panel, font) {
-  for (const width of [320, 360, 400, 402, 416, 435, 436, 440, 480, 511, 530, 531, 540, 600]) {
+  for (const width of [280, 320, 350, 351, 360, 400, 440, 480, 500, 501, 540, 600, 601, 700]) {
     await panel.setViewportSize({width, height: 900})
     expect(await panel.evaluate(headerFits), `${width} px with the ${font} font`).toBe(true)
   }

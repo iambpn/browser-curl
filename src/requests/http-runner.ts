@@ -10,16 +10,22 @@ import {
   DEFAULT_REDIRECT_LIMIT, isSameServer, nextRedirectHop, redirectAddress, requestableRedirect, withheldCredentials,
   withheldHeaders
 } from './redirects.ts'
-import type {RedirectHop, ReportedRedirect} from './redirects'
-import {resolveRequestName} from '../history/request-state.ts'
+import type {RedirectHop, ReportedResponse} from './redirects'
+import {withSavedCookies} from '../cookies/cookie-header.ts'
+import type {CookieJar, CookiePair} from '../cookies/cookie-jar'
+import type {CookieJars} from '../cookies/cookie-service'
+import {historyResult, newSavedRequest} from '../history/request-state.ts'
+import {isExtensionPage} from '../shared/messaging.ts'
 import {DEFAULT_SETTINGS, loadSettings, megabytesToBytes} from '../settings/settings.ts'
 import type {SizeSettings} from '../settings/settings.ts'
 import type {
+  CookieProblem,
   HeaderPair,
   HttpRequestPayload,
   HttpResponsePayload,
   HttpResultMessage,
   HttpSendMessage,
+  RedirectCookies,
   UploadPart,
   HttpControlMessage,
   WithheldHeaders
@@ -76,8 +82,8 @@ async function readLimitedBody(
   }
 }
 
-/** The longest wait, in milliseconds, for the browser to report a redirect or a failure after fetch() ends. */
-const REDIRECT_REPORT_WAIT_MS = 1000
+/** The longest wait, in milliseconds, for the browser to report the response or a failure after fetch() ends. */
+const RESPONSE_REPORT_WAIT_MS = 1000
 
 /** The parts of a send that every request in a chain of redirects shares. */
 interface SendContext {
@@ -86,14 +92,19 @@ interface SendContext {
   recordSentHeaders: SentHeadersRecorder
   /** Lowercase names of the automatic headers to leave out. */
   disabledHeaders: string[]
+  /** The saved cookies to send and to update. Missing when the request leaves them alone. */
+  cookieJar?: CookieJar
   /** Collects the credential headers that redirects leave out. The caller reads the list after a failure too. */
   withheld: WithheldHeaders[]
 }
 
-/** The end of one request: the server's response, or a redirect that fetch() did not follow. */
+/**
+ * The end of one request. response is missing for a redirect, because fetch() hides it.
+ * reported is missing when the browser did not report the response in time.
+ */
 interface HopResult {
   response?: Response
-  redirect?: ReportedRedirect
+  reported?: ReportedResponse
   startedAt: number
 }
 
@@ -101,6 +112,8 @@ interface HopResult {
 interface ChainResult extends HopResult {
   url: string
   redirectTarget?: string
+  redirectCookies: RedirectCookies[]
+  cookieProblem?: CookieProblem
 }
 
 /** Return the turned-off headers that the user did not enter. An entered header is always sent. */
@@ -118,19 +131,39 @@ function waitUpTo<T>(promise: Promise<T>, milliseconds: number): Promise<T | und
   return Promise.race([promise, new Promise<undefined>(startTimer)])
 }
 
+/** Return the Set-Cookie values that the browser reported for a response. */
+function setCookieValues(reported: ReportedResponse | undefined): string[] {
+  const pairs = reported?.headers.filter(([name]) => name === 'set-cookie') ?? []
+  return pairs.map(([, value]) => value)
+}
+
+/** Return the headers of a request with the saved cookies for its address. Throw when the cookies are not readable. */
+async function headersWithCookies(hop: RedirectHop, context: SendContext): Promise<HeaderPair[]> {
+  if (!context.cookieJar || context.disabledHeaders.includes('cookie')) return hop.headers
+  let savedCookies: CookiePair[]
+  try {
+    savedCookies = await context.cookieJar.cookiesFor(hop.url)
+  } catch {
+    throw new Error(`Could not read the saved cookies, so nothing was sent to ${hop.url.origin}. Open Cookies and select Delete all.`)
+  }
+  return withSavedCookies(hop.headers, savedCookies)
+}
+
 /**
- * Send one request with the locked headers applied.
- * A redirect ends the request, and the result holds what the browser reported about it.
+ * Send one request with the locked headers and the saved cookies applied.
+ * fetch() never follows a redirect, so a redirect ends the request and the result holds what the browser reported about it.
+ * The browser can report a response after fetch() returns, so the request waits for the report.
  */
-function sendHop(hop: RedirectHop, context: SendContext): Promise<HopResult> {
-  const {fetchHeaders, ruleHeaders} = sortRequestHeaders(hop.headers)
+async function sendHop(hop: RedirectHop, context: SendContext): Promise<HopResult> {
+  const headerPairs = await headersWithCookies(hop, context)
+  const {fetchHeaders, ruleHeaders} = sortRequestHeaders(headerPairs)
   const enteredHeaders = [...fetchHeaders, ...ruleHeaders]
   const removedHeaders = automaticHeadersToRemove(context.disabledHeaders, enteredHeaders)
-  const reportedRedirect = Promise.withResolvers<ReportedRedirect | undefined>()
+  const report = Promise.withResolvers<ReportedResponse | undefined>()
 
-  /** Return the reported redirect after fetch() ended without a readable response. */
-  function readRedirect(): Promise<ReportedRedirect | undefined> {
-    return waitUpTo(reportedRedirect.promise, REDIRECT_REPORT_WAIT_MS)
+  /** Return the reported response after fetch() ended. */
+  function readReport(): Promise<ReportedResponse | undefined> {
+    return waitUpTo(report.promise, RESPONSE_REPORT_WAIT_MS)
   }
 
   /** Start fetch() after the rule is active. The rule stays active until the response headers arrive. */
@@ -138,8 +171,9 @@ function sendHop(hop: RedirectHop, context: SendContext): Promise<HopResult> {
     const headers = new Headers(fetchHeaders)
     for (const [name, value] of markerHeaders) headers.set(name, value)
     const startedAt = performance.now()
+    let response: Response
     try {
-      const response = await fetch(hop.url, {
+      response = await fetch(hop.url, {
         method: hop.method,
         headers,
         body: hop.body,
@@ -148,22 +182,39 @@ function sendHop(hop: RedirectHop, context: SendContext): Promise<HopResult> {
         redirect: 'manual',
         signal: context.signal
       })
-      if (response.type !== 'opaqueredirect') return {response, startedAt}
     } catch (error) {
       if (context.signal.aborted) throw error
-      const redirect = await readRedirect()
-      if (!redirect) throw error
-      return {redirect, startedAt}
+      const reported = await readReport()
+      if (reported?.location === undefined) throw error
+      return {reported, startedAt}
     }
-    const redirect = await readRedirect()
-    if (!redirect) throw new Error('The browser did not report the address of the redirect. Try again.')
-    return {redirect, startedAt}
+    const reported = await readReport()
+    if (response.type !== 'opaqueredirect') return {response, reported, startedAt}
+    if (!reported) throw new Error('The browser did not report the address of the redirect. Try again.')
+    return {reported, startedAt}
   }
 
   return context.runWithHeaderRules(
     hop.url, ruleHeaders, startFetch, context.recordSentHeaders,
-    {removedHeaders, recordRedirect: reportedRedirect.resolve}
+    {removedHeaders, recordResponse: report.resolve}
   )
+}
+
+/** Save the cookies of one response, and return the problem that can make the shown or saved cookies incomplete. */
+async function saveHopCookies(
+  url: URL,
+  reported: ReportedResponse | undefined,
+  context: SendContext
+): Promise<CookieProblem | undefined> {
+  if (!reported) return 'not-reported'
+  const values = setCookieValues(reported)
+  if (!values.length || !context.cookieJar) return undefined
+  try {
+    await context.cookieJar.saveResponseCookies(url, values, context.signal)
+  } catch {
+    return 'not-saved'
+  }
+  return undefined
 }
 
 /** Reject as soon as the signal aborts, even when the work still waits for another request to the same host. */
@@ -192,6 +243,7 @@ function redirectLimitMessage(limit: number, target: string): string {
  * Send a request and each redirect that follows it, by the protocol settings of the request.
  * The signal covers the whole chain. A redirect that the browser makes itself, such as an upgrade to https,
  * reaches no server. It keeps the request unchanged on the same server, and it does not count toward maxRedirects.
+ * The cookies of each response are saved before the next request, so that request can send them.
  */
 async function sendRedirectChain(
   request: HttpRequestPayload,
@@ -204,6 +256,8 @@ async function sendRedirectChain(
   let redirectCount = 0
   let internalRedirectCount = 0
   let startedAt: number | undefined
+  let cookieProblem: CookieProblem | undefined
+  const redirectCookies: RedirectCookies[] = []
 
   /** Prepare the request to a redirect target, and record the credentials that it leaves out. */
   function followTo(url: URL, status: number): RedirectHop {
@@ -222,27 +276,38 @@ async function sendRedirectChain(
       throw error
     }
     startedAt ??= result.startedAt
-    const {response, redirect} = result
-    if (!redirect) return {response, startedAt, url: response?.url ?? hop.url.href}
+    const {response, reported} = result
+    const problem = await saveHopCookies(hop.url, reported, context)
+    cookieProblem ??= problem
+    const chainEnd = {response, reported, startedAt, redirectCookies, cookieProblem}
+    if (reported?.location === undefined) return {...chainEnd, url: response?.url || hop.url.href}
 
-    const target = redirectAddress(hop.url, redirect.location)
-    if (redirect.isInternal) {
+    const {status, location, isInternal} = reported
+    const target = redirectAddress(hop.url, location)
+    if (isInternal) {
       if (internalRedirectCount >= DEFAULT_REDIRECT_LIMIT) {
         throw new Error(redirectLimitMessage(DEFAULT_REDIRECT_LIMIT, target))
       }
       internalRedirectCount += 1
       const url = requestableRedirect(target)
-      hop = isSameServer(hop.url, url) ? {...hop, url} : followTo(url, redirect.status)
+      hop = isSameServer(hop.url, url) ? {...hop, url} : followTo(url, status)
       continue
     }
-    if (options.followRedirects === false) {
-      return {redirect, startedAt, url: hop.url.href, redirectTarget: target}
-    }
+    if (options.followRedirects === false) return {...chainEnd, url: hop.url.href, redirectTarget: target}
     if (redirectCount >= limit) throw new Error(redirectLimitMessage(limit, target))
     redirectCount += 1
+    const values = setCookieValues(reported)
+    if (values.length) redirectCookies.push({step: redirectCount, status, url: hop.url.href, values})
     const url = requestableRedirect(target)
-    hop = followTo(url, redirect.status)
+    hop = followTo(url, status)
   }
+}
+
+/** Return the headers to show. fetch() hides Set-Cookie, so its values come from the browser's report. */
+function responseHeaders(response: Response | undefined, reported: ReportedResponse | undefined): HeaderPair[] {
+  if (!response) return reported?.headers ?? []
+  const cookieHeaders = setCookieValues(reported).map((value): HeaderPair => ['set-cookie', value])
+  return [...response.headers, ...cookieHeaders]
 }
 
 /**
@@ -258,18 +323,17 @@ async function sendHttpRequest(
   const url = new URL(request.url)
   const hop: RedirectHop = {method: request.method, url, headers: request.headers, body: multipart ?? request.body}
   const result = await sendRedirectChain(request, hop, context)
-  const {response, redirect, redirectTarget} = result
+  const {response, reported, redirectTarget} = result
   const {bytes, isTruncated} = response
     ? await readLimitedBody(response, maxBytes)
     : {bytes: new Uint8Array(), isTruncated: false}
   const elapsed = performance.now() - result.startedAt
-  const headers: HeaderPair[] = response ? [...response.headers] : redirect?.headers ?? []
   const isBinary = Boolean(response) && !isTextContentType(response?.headers.get('content-type') ?? null)
   const payload: HttpResponsePayload = {
-    status: response?.status ?? redirect?.status ?? 0,
-    statusText: response?.statusText ?? redirect?.statusText ?? '',
-    url: response?.url ?? result.url,
-    headers,
+    status: response?.status ?? reported?.status ?? 0,
+    statusText: response?.statusText ?? reported?.statusText ?? '',
+    url: result.url,
+    headers: responseHeaders(response, reported),
     body: isBinary ? '' : new TextDecoder().decode(bytes),
     size: bytes.byteLength,
     durationMs: Math.round(elapsed),
@@ -278,17 +342,11 @@ async function sendHttpRequest(
     isBinary
   }
   if (redirectTarget !== undefined) payload.redirectTarget = redirectTarget
+  else if (!response) payload.isRedirectWithoutTarget = true
+  if (result.redirectCookies.length) payload.redirectCookies = result.redirectCookies
+  if (result.cookieProblem) payload.cookieProblem = result.cookieProblem
   if (context.withheld.length) payload.withheldHeaders = context.withheld
   return payload
-}
-
-/** Return the result to save in history. History keeps a response without its body when the body is too large. */
-function historyResult(result: HttpResultMessage, historyLimitBytes: number): HttpResultMessage {
-  if (result.type !== 'response') return result
-  const response = result.response
-  if (response.isBinary || response.size <= historyLimitBytes) return result
-  const responseWithoutBody: HttpResponsePayload = {...response, body: '', isBodyOmitted: true}
-  return {...result, response: responseWithoutBody}
 }
 
 /** Use the default limits when storage cannot return the user's settings. */
@@ -310,19 +368,14 @@ function describeFailure(error: unknown, url: string, timedOut: boolean): string
   return 'Could not send the request.'
 }
 
-/** Return true only for messages from extension pages, such as the sidebar. */
-function isExtensionPage(sender: chrome.runtime.MessageSender | undefined): boolean {
-  const extensionRoot = chrome.runtime.getURL('')
-  const senderUrl = sender?.url ?? ''
-  return sender?.id === chrome.runtime.id && senderUrl.startsWith(extensionRoot)
-}
-
 /**
  * Own running requests independently of panel lifetimes, and serialize persistence through the shared store.
  * Requests stop on explicit cancellation or timeout. Closing a panel only detaches its reply port.
+ * A request from a private window uses the private cookies and is never saved.
  */
 export function createHttpRequestHandlers(
-  runWithHeaderRules: HeaderRuleRunner
+  runWithHeaderRules: HeaderRuleRunner,
+  cookieJars: CookieJars
 ): {
   handleHttpPort: (port: chrome.runtime.Port) => void
   handleControlMessage: (
@@ -330,8 +383,16 @@ export function createHttpRequestHandlers(
     sender: chrome.runtime.MessageSender,
     respond: (result: {error?: string}) => void
   ) => boolean
+  cancelPrivateRequests: () => void
 } {
   const controllers = new Map<string, AbortController>()
+  /** The controllers of running requests from private windows. */
+  const privateControllers = new Set<AbortController>()
+
+  /** Stop the running requests of private windows. */
+  function cancelPrivateRequests(): void {
+    for (const controller of privateControllers) controller.abort()
+  }
 
   /** Cancel running requests by ID or delete a whole history entry from a trusted extension page. */
   function handleControlMessage(
@@ -403,25 +464,43 @@ export function createHttpRequestHandlers(
       void chrome.runtime.getPlatformInfo()
     }
 
+    /** Forget a request that ended, so that it cannot be canceled. */
+    function releaseController(id: string): void {
+      controllers.delete(id)
+      privateControllers.delete(controller)
+    }
+
+    /** Save the result in history, and add a message to the result when storage is not available. */
+    async function saveResult(id: string, result: HttpResultMessage, historyLimitBytes: number): Promise<void> {
+      try {
+        const savedResult = historyResult(result, historyLimitBytes)
+        await finishSavedRequest(id, savedResult)
+      } catch {
+        result.storageError = 'Could not save the result. The saved request has no response. Try sending it again.'
+        try {
+          await finishSavedRequest(id, {type: 'error', message: result.storageError})
+        } catch {
+          // The live panel still receives the result and warning when storage remains unavailable.
+        }
+      }
+    }
+
     /**
      * Save a send attempt first, then persist its result even after the panel closes.
      * The panel receives the body up to the maximum response size. History omits a body larger than the history limit.
+     * The panel of a private window keeps its own history, so nothing is saved here for it.
      */
     async function runRequest(message: HttpSendMessage, multipart?: Blob): Promise<void> {
+      const {isPrivate} = message
       controllers.set(message.id, controller)
+      if (isPrivate) privateControllers.add(controller)
       const settings = await loadSettings().catch(useDefaultSettings)
       const maxResponseBytes = megabytesToBytes(settings.maxResponseMb)
       const historyLimitBytes = megabytesToBytes(settings.historyBodyLimitMb)
       try {
-        await createSavedRequest({
-          id: message.id,
-          name: resolveRequestName(message.editor.name, message.request.url),
-          sentAt: Date.now(),
-          editor: message.editor,
-          request: message.request
-        })
+        if (!isPrivate) await createSavedRequest(newSavedRequest(message.id, message.editor, message.request))
       } catch {
-        controllers.delete(message.id)
+        releaseController(message.id)
         reply({type: 'error', message: 'Could not save this request. The request was not sent.'})
         return
       }
@@ -437,13 +516,15 @@ export function createHttpRequestHandlers(
       const keepAlive = setInterval(keepRequestAlive, 10000)
       let result: HttpResultMessage
       try {
+        const protocol = message.request.protocol
         const context: SendContext = {
           signal: controller.signal,
           runWithHeaderRules,
           recordSentHeaders,
-          disabledHeaders: message.request.protocol?.disabledHeaders ?? [],
+          disabledHeaders: protocol?.disabledHeaders ?? [],
           withheld
         }
+        if (!protocol?.disableCookies) context.cookieJar = isPrivate ? cookieJars.private : cookieJars.normal
         const response = await sendHttpRequest(message.request, context, maxResponseBytes, multipart)
         result = {type: 'response', response}
       } catch (error) {
@@ -454,21 +535,11 @@ export function createHttpRequestHandlers(
       } finally {
         clearTimeout(timeout)
         clearInterval(keepAlive)
-        controllers.delete(message.id)
+        releaseController(message.id)
       }
       if (sentHeaders) result.sentHeaders = sentHeaders
 
-      try {
-        const savedResult = historyResult(result, historyLimitBytes)
-        await finishSavedRequest(message.id, savedResult)
-      } catch {
-        result.storageError = 'Could not save the result. The saved request has no response. Try sending it again.'
-        try {
-          await finishSavedRequest(message.id, {type: 'error', message: result.storageError})
-        } catch {
-          // The live panel still receives the result and warning when storage remains unavailable.
-        }
-      }
+      if (!isPrivate) await saveResult(message.id, result, historyLimitBytes)
       reply(result)
     }
 
@@ -498,5 +569,5 @@ export function createHttpRequestHandlers(
     port.onMessage.addListener(handlePortMessage)
   }
 
-  return {handleHttpPort, handleControlMessage}
+  return {handleHttpPort, handleControlMessage, cancelPrivateRequests}
 }
