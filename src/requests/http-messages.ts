@@ -83,7 +83,14 @@ export type HttpControlMessage =
  * storageError reports a result that the background could not persist.
  * sentHeaders holds the request headers that the browser reported as sent, with lowercase names.
  * It is missing when the browser reported none, such as for a request that failed before it was sent.
+ * withheldHeaders of an error names the credential headers that redirects left out before the failure.
  */
 export type HttpResultMessage =
   | {type: 'response'; response: HttpResponsePayload; storageError?: string; sentHeaders?: HeaderPair[]}
-  | {type: 'error'; message: string; storageError?: string; sentHeaders?: HeaderPair[]}
+  | {
+    type: 'error'
+    message: string
+    storageError?: string
+    sentHeaders?: HeaderPair[]
+    withheldHeaders?: WithheldHeaders[]
+  }

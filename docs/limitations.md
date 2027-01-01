@@ -32,7 +32,7 @@ For normal use, see the [User guide](user-guide.md).
 
 - **Login headers stay on the first server.** browsercurl does not send your Cookie, Authorization, or **Authorization** tab API key to another host or port. Only the **Keep authorization on another host** setting changes this, for Authorization. See [Headers after a redirect](user-guide.md#headers-after-a-redirect).
 - **A `www` address is another host.** If `example.com` redirects to `www.example.com`, your Cookie header is not sent. Enter the final address in the URL field.
-- **Redirects that leave and come back can lose headers.** Some logins redirect to another host and then back to the first one. browsercurl may not send the removed headers again.
+- **Redirects that leave and come back can lose headers.** Some logins redirect to another host and then back to the first one. browsercurl does not send the removed headers again. A note in the response names them.
 - **Other headers can go to another server.** This includes a secret that you enter in the **Headers** tab, such as in `X-Api-Key`. Enter API keys in the **Authorization** tab instead.
 - **The body of a redirect is not available.** If you turn off **Follow redirects**, you see the status, the headers, and the target address.
 - **The Request tab shows only the first request.** It does not show the requests that follow a redirect. **Final URL** shows where the redirects ended.

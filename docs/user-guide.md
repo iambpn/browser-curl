@@ -59,10 +59,11 @@ A server can redirect your request to another server. browsercurl then removes t
 | Authorization | Sent, if the protocol stays the same | Not sent, unless **Keep authorization on another host** is on |
 | Referer | Changes to the previous address | Changes to the previous address without its query |
 | User-Agent | Sent | Sent |
-| Origin, DNT, Date, Accept-Charset, and `Sec-` headers | Sent | Not always sent |
 | All other headers | Sent | Sent |
 
-A redirect from `https` to `http` counts as another host. A note in the response names the login headers that were not sent.
+A redirect from `https` to `http` counts as another host. If a later redirect returns to the first server, the removed headers stay away.
+
+A note in the response names the login headers that were not sent. The note also appears if the request fails after the redirect.
 
 If a request fails after a redirect because a login header is missing:
 

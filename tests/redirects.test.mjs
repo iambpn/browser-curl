@@ -4,7 +4,7 @@ import {test} from 'node:test'
 import {createChromiumHeaderRuleRunner, createFirefoxHeaderRuleRunner} from '../src/requests/header-rules.ts'
 import {createHttpRequestHandlers} from '../src/requests/http-runner.ts'
 import {HTTP_REQUEST_PORT, REQUEST_TIMEOUT_MS} from '../src/requests/http-messages.ts'
-import {nextRedirectHop, needsOwnRedirects, withheldCredentials} from '../src/requests/redirects.ts'
+import {nextRedirectHop, withheldCredentials} from '../src/requests/redirects.ts'
 import {extensionEvent, savedFixture, storageFixture} from './helpers/extension-storage.mjs'
 
 /** Create an opaque redirect, which is what fetch() returns for a redirect that it does not follow. */
@@ -56,21 +56,22 @@ function startChain(context, steps, request = {}) {
   return {sent, result: reply.promise, handleControlMessage, sender: port.sender, id: saved.id}
 }
 
-/** Keep the browser's own redirect handling for requests without protocol settings. */
+/** Follow redirects in BrowserCurl for a request without settings, and name each credential that a redirect leaves out. */
 async function defaultRequest(context) {
-  const {sent, result} = startChain(context, [new Response('ok')])
-  assert.equal((await result).type, 'response')
-  assert.equal(sent[0].redirect, 'follow')
-  assert.deepEqual(sent[0].removed, [])
-  const headers = [['Cookie', 'a=1'], ['X-Api-Key', 'typed']]
-  assert.equal(needsOwnRedirects({headers}), false)
-  assert.equal(needsOwnRedirects({headers, protocol: {disableUrlEncoding: true}}), false)
-  assert.equal(needsOwnRedirects({headers, protocol: {maxRedirects: 3}}), true)
-  assert.equal(needsOwnRedirects({headers, credentialHeaders: ['X-Key']}), true)
-  assert.equal(needsOwnRedirects({headers: [['User-Agent', 'typed']]}), true)
-  assert.equal(needsOwnRedirects({headers: [['Referer', 'https://ref.test/']]}), true)
+  const headers = [['Authorization', 'Bearer secret'], ['Cookie', 'a=1'], ['X-Api-Key', 'typed']]
+  const steps = [
+    {status: 302, location: 'https://b.test/'}, {status: 302, location: 'https://a.test/back'}, new Response('ok')
+  ]
+  const {sent, result} = startChain(context, steps, {headers})
+  const {response} = await result
+  assert.deepEqual(sent.map(({redirect}) => redirect), ['manual', 'manual', 'manual'])
+  assert.deepEqual(sent.map(({method}) => method), ['POST', 'GET', 'GET'])
+  assert.deepEqual(sent.map((hop) => [hop.headers.authorization, hop.rules.cookie, hop.headers['x-api-key']]), [
+    ['Bearer secret', 'a=1', 'typed'], [undefined, undefined, 'typed'], [undefined, undefined, 'typed']
+  ])
+  assert.deepEqual(response.withheldHeaders, [{names: ['cookie', 'authorization'], origin: 'https://b.test'}])
 }
-test('lets the browser follow redirects when no setting changes them', defaultRequest)
+test('follows redirects without settings and names credentials that stay away after a return', defaultRequest)
 
 /** Return the redirect itself, also when fetch() fails because the target is an app address. */
 async function stopAtRedirect(context) {
@@ -158,17 +159,6 @@ async function credentials(context) {
 }
 test('sends credentials only to the original host, port, and protocol', credentials)
 
-/** Name the credentials that the browser left out when it followed the redirects itself. */
-async function browserWithheld(context) {
-  const response = Object.defineProperty(new Response('ok'), 'url', {value: 'https://b.test/end'})
-  const headers = [['Cookie', 'a=1'], ['X-Api-Key', 'typed']]
-  const {sent, result} = startChain(context, [response], {headers})
-  const reply = await result
-  assert.equal(sent[0].redirect, 'follow')
-  assert.deepEqual(reply.response.withheldHeaders, [{names: ['cookie'], origin: 'https://b.test'}])
-}
-test('names the credentials that the browser left out after a redirect', browserWithheld)
-
 /** Replace a typed Referer with the previous address, without its query for another server, and keep User-Agent. */
 async function previousAddress(context) {
   const headers = [['Referer', 'https://ref.test/'], ['User-Agent', 'typed/1']]
@@ -213,6 +203,22 @@ async function browserUpgrade(context) {
 }
 test('does not treat a browser upgrade to https as a redirect from the server', browserUpgrade)
 
+/** Remove credentials when the browser itself changes the port or leaves https, and stop an endless loop. */
+async function unsafeInternalRedirects(context) {
+  const headers = [['Authorization', 'Bearer secret'], ['Cookie', 'a=1'], ['X-Key', 'key']]
+  for (const location of ['https://a.test:8443/', 'http://a.test/']) {
+    const steps = [{status: 307, location, isInternal: true}, new Response('ok')]
+    const {sent, result} = startChain(context, steps, {headers, credentialHeaders: ['X-Key']})
+    const {response} = await result
+    assert.deepEqual([sent[1].headers, sent[1].rules], [{}, {}])
+    assert.deepEqual(response.withheldHeaders[0].names, ['cookie', 'x-key', 'authorization'])
+  }
+  const loop = startChain(context, Array(30).fill({status: 307, location: '/again', isInternal: true}))
+  assert.match((await loop.result).message, /^Stopped after 20 redirects/)
+  assert.equal(loop.sent.length, 21)
+}
+test('protects credentials and limits redirects that the browser makes itself', unsafeInternalRedirects)
+
 /** Explain redirects to addresses that an extension cannot request, and name the request that failed to connect. */
 async function failedTargets(context) {
   for (const location of ['myapp://callback?code=1', 'https://user:pass@b.test/', 'http://[']) {
@@ -226,6 +232,21 @@ async function failedTargets(context) {
   assert.match((await result).message, /^Could not connect to https:\/\/b\.test\/\./)
 }
 test('explains redirect targets that cannot be requested', failedTargets)
+
+/** Name the credentials that a redirect left out when the next request fails, times out, or reaches the limit. */
+async function withheldBeforeFailure(context) {
+  const request = {headers: [['Authorization', 'Bearer secret']]}
+  const withheld = [{names: ['authorization'], origin: 'https://b.test'}]
+  const step = {status: 302, location: 'https://b.test/'}
+  /** Fail like fetch() does when a server is not available. */
+  function offline() { throw new TypeError('Failed to fetch') }
+  const failed = await startChain(context, [step, offline], request).result
+  assert.deepEqual([failed.type, failed.withheldHeaders], ['error', withheld])
+  const limited = await startChain(context, [step, step], {...request, protocol: {maxRedirects: 1}}).result
+  assert.deepEqual([limited.type, limited.withheldHeaders], ['error', withheld])
+  assert.equal('withheldHeaders' in await startChain(context, [offline], request).result, false)
+}
+test('names withheld credentials after a failed redirect', withheldBeforeFailure)
 
 /** Hold a request until its signal aborts, and tell the test that it started. */
 function heldStep() {
@@ -284,6 +305,7 @@ async function firefoxRunner() {
     const change = listeners.before({requestId: '7', url: 'https://a.test/', requestHeaders})
     listeners.sent({requestId: '7', requestHeaders: change.requestHeaders})
     listeners.received({requestId: '7', statusCode: 302, statusLine: 'HTTP/1.1 302 Found', responseHeaders: [{name: 'Location', value: '/b'}]})
+    listeners.received({requestId: '7', statusCode: 302, responseHeaders: [{name: 'Location', value: '/\u00c3\u00a9'}]})
     listeners.failed({requestId: '7'})
     listeners.failed({requestId: 'other'})
     return change.requestHeaders
@@ -294,6 +316,7 @@ async function firefoxRunner() {
   assert.deepEqual(headers, [{name: 'X-A', value: '1'}, {name: 'user-agent', value: 'typed'}])
   assert.deepEqual(redirects, [
     {status: 302, statusText: 'Found', headers: [['location', '/b']], location: '/b', isInternal: false},
+    {status: 302, statusText: '', headers: [['location', '/\u00c3\u00a9']], location: '/%C3%A9', isInternal: false},
     undefined
   ])
 }
@@ -339,9 +362,11 @@ async function promptFailure(context) {
 }
 test('reports a connection failure without waiting for a redirect', promptFailure)
 
-/** Return the simulated Chromium rules that are active while a request to the address runs. */
-async function chromiumRules(address, headers) {
-  const event = {addListener() {}}
+/** Create a Chromium runner with simulated browser APIs. Return it with its event listeners and the active rules. */
+function chromiumListeners() {
+  const listeners = {}
+  /** Create an event that keeps its listener for the test. */
+  function event(name) { return {addListener(listener) { listeners[name] = listener }} }
   let active = []
   globalThis.chrome = {
     runtime: {id: 'test-extension', getURL: () => 'chrome-extension://test-extension/'},
@@ -352,16 +377,39 @@ async function chromiumRules(address, headers) {
         active = [...active.filter(({id}) => !removeRuleIds.includes(id)), ...addRules]
       }
     },
-    webRequest: {
-      onBeforeRequest: event, onSendHeaders: event, onHeadersReceived: event, onBeforeRedirect: event,
-      onCompleted: event, onErrorOccurred: event
-    }
+    webRequest: Object.fromEntries([
+      'onBeforeRequest', 'onSendHeaders', 'onHeadersReceived', 'onBeforeRedirect', 'onCompleted', 'onErrorOccurred'
+    ].map((name) => [name, event(name)]))
   }
   const run = createChromiumHeaderRuleRunner()
-  const rules = await run(new URL(address), headers, async () => active, () => {})
-  assert.deepEqual(active, [])
+  return {...listeners, run, activeRules: () => active}
+}
+
+/** Return the simulated Chromium rules that are active while a request to the address runs. */
+async function chromiumRules(address, headers) {
+  const {run, activeRules} = chromiumListeners()
+  const rules = await run(new URL(address), headers, async () => activeRules(), () => {})
+  assert.deepEqual(activeRules(), [])
   return rules
 }
+
+/** Treat a redirect address that is not UTF-8 as a redirect from the server, through simulated Chromium events. */
+async function chromiumBinaryLocation() {
+  const listeners = chromiumListeners()
+  const redirects = []
+  /** Report the request, the server's redirect, and the redirect event that follows it. */
+  async function send() {
+    const initiator = new URL(chrome.runtime.getURL('')).origin
+    const details = {requestId: '1', initiator, url: 'https://a.test/'}
+    listeners.onBeforeRequest(details)
+    const {buffer} = Uint8Array.of(47, 233)
+    listeners.onHeadersReceived({requestId: '1', statusCode: 302, responseHeaders: [{name: 'location', binaryValue: buffer}]})
+    listeners.onHeadersReceived({requestId: '1', statusCode: 302, responseHeaders: [{name: 'Location', value: '/\u00e9'}]})
+  }
+  await listeners.run(new URL('https://a.test/'), [], send, () => {}, {recordRedirect: (redirect) => redirects.push(redirect)})
+  assert.deepEqual(redirects.map(({location, isInternal}) => [location, isInternal]), [['/%E9', false], ['/\u00e9', false]])
+}
+test('reads a redirect address that is not UTF-8 with simulated Chromium events', chromiumBinaryLocation)
 
 /** Limit typed headers to the same host and port, and never send them from https to http. */
 async function chromiumHosts() {

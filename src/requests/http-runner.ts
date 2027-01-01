@@ -7,7 +7,7 @@ import type {HeaderRuleRunner, SentHeadersRecorder} from './header-rules'
 import {HTTP_REQUEST_PORT, REQUEST_TIMEOUT_MS} from './http-messages.ts'
 import {createSavedRequest, deleteSavedRequest, finishSavedRequest} from '../history/request-store.ts'
 import {
-  DEFAULT_REDIRECT_LIMIT, needsOwnRedirects, nextRedirectHop, redirectAddress, requestableRedirect, withheldCredentials,
+  DEFAULT_REDIRECT_LIMIT, isSameServer, nextRedirectHop, redirectAddress, requestableRedirect, withheldCredentials,
   withheldHeaders
 } from './redirects.ts'
 import type {RedirectHop, ReportedRedirect} from './redirects'
@@ -86,6 +86,8 @@ interface SendContext {
   recordSentHeaders: SentHeadersRecorder
   /** Lowercase names of the automatic headers to leave out. */
   disabledHeaders: string[]
+  /** Collects the credential headers that redirects leave out. The caller reads the list after a failure too. */
+  withheld: WithheldHeaders[]
 }
 
 /** The end of one request: the server's response, or a redirect that fetch() did not follow. */
@@ -99,7 +101,6 @@ interface HopResult {
 interface ChainResult extends HopResult {
   url: string
   redirectTarget?: string
-  withheld: WithheldHeaders[]
 }
 
 /** Return the turned-off headers that the user did not enter. An entered header is always sent. */
@@ -119,9 +120,9 @@ function waitUpTo<T>(promise: Promise<T>, milliseconds: number): Promise<T | und
 
 /**
  * Send one request with the locked headers applied.
- * With manual redirects, a redirect ends the request and the result holds what the browser reported about it.
+ * A redirect ends the request, and the result holds what the browser reported about it.
  */
-function sendHop(hop: RedirectHop, context: SendContext, redirectMode: 'follow' | 'manual'): Promise<HopResult> {
+function sendHop(hop: RedirectHop, context: SendContext): Promise<HopResult> {
   const {fetchHeaders, ruleHeaders} = sortRequestHeaders(hop.headers)
   const enteredHeaders = [...fetchHeaders, ...ruleHeaders]
   const removedHeaders = automaticHeadersToRemove(context.disabledHeaders, enteredHeaders)
@@ -144,12 +145,12 @@ function sendHop(hop: RedirectHop, context: SendContext, redirectMode: 'follow' 
         body: hop.body,
         credentials: 'omit',
         cache: 'no-store',
-        redirect: redirectMode,
+        redirect: 'manual',
         signal: context.signal
       })
       if (response.type !== 'opaqueredirect') return {response, startedAt}
     } catch (error) {
-      if (redirectMode === 'follow' || context.signal.aborted) throw error
+      if (context.signal.aborted) throw error
       const redirect = await readRedirect()
       if (!redirect) throw error
       return {redirect, startedAt}
@@ -190,7 +191,7 @@ function redirectLimitMessage(limit: number, target: string): string {
 /**
  * Send a request and each redirect that follows it, by the protocol settings of the request.
  * The signal covers the whole chain. A redirect that the browser makes itself, such as an upgrade to https,
- * reaches no server, so it does not count and keeps every header on the same host.
+ * reaches no server. It keeps the request unchanged on the same server, and it does not count toward maxRedirects.
  */
 async function sendRedirectChain(
   request: HttpRequestPayload,
@@ -201,20 +202,20 @@ async function sendRedirectChain(
   const limit = options.maxRedirects ?? DEFAULT_REDIRECT_LIMIT
   let hop = firstHop
   let redirectCount = 0
+  let internalRedirectCount = 0
   let startedAt: number | undefined
-  const withheld: WithheldHeaders[] = []
 
   /** Prepare the request to a redirect target, and record the credentials that it leaves out. */
   function followTo(url: URL, status: number): RedirectHop {
     const names = withheldCredentials(hop.url, url, hop.headers, options, request.credentialHeaders)
-    withheld.push(...withheldHeaders(names, url))
+    context.withheld.push(...withheldHeaders(names, url))
     return nextRedirectHop(hop, url, status, options, names)
   }
 
   while (true) {
     let result: HopResult
     try {
-      const work = sendHop(hop, context, 'manual')
+      const work = sendHop(hop, context)
       result = await untilAborted(work, context.signal)
     } catch (error) {
       if (error instanceof TypeError) throw new Error(connectionFailureMessage(hop.url.href))
@@ -222,17 +223,20 @@ async function sendRedirectChain(
     }
     startedAt ??= result.startedAt
     const {response, redirect} = result
-    if (!redirect) return {response, startedAt, url: response?.url ?? hop.url.href, withheld}
+    if (!redirect) return {response, startedAt, url: response?.url ?? hop.url.href}
 
     const target = redirectAddress(hop.url, redirect.location)
     if (redirect.isInternal) {
+      if (internalRedirectCount >= DEFAULT_REDIRECT_LIMIT) {
+        throw new Error(redirectLimitMessage(DEFAULT_REDIRECT_LIMIT, target))
+      }
+      internalRedirectCount += 1
       const url = requestableRedirect(target)
-      const isSameHost = url.hostname === hop.url.hostname
-      hop = isSameHost ? {...hop, url} : followTo(url, redirect.status)
+      hop = isSameServer(hop.url, url) ? {...hop, url} : followTo(url, redirect.status)
       continue
     }
     if (options.followRedirects === false) {
-      return {redirect, startedAt, url: hop.url.href, redirectTarget: target, withheld}
+      return {redirect, startedAt, url: hop.url.href, redirectTarget: target}
     }
     if (redirectCount >= limit) throw new Error(redirectLimitMessage(limit, target))
     redirectCount += 1
@@ -242,24 +246,7 @@ async function sendRedirectChain(
 }
 
 /**
- * Send a request and let the browser follow its redirects.
- * The browser reports only the final address, so withheld compares that address with the first one.
- */
-async function sendWithBrowserRedirects(
-  request: HttpRequestPayload,
-  hop: RedirectHop,
-  context: SendContext
-): Promise<ChainResult> {
-  const result = await sendHop(hop, context, 'follow')
-  const url = result.response?.url || request.url
-  const finalUrl = new URL(url)
-  const names = withheldCredentials(hop.url, finalUrl, hop.headers)
-  return {...result, url, withheld: withheldHeaders(names, finalUrl)}
-}
-
-/**
  * Send one request, follow its redirects, and read at most maxBytes of the response body.
- * The browser follows redirects itself unless the settings or headers of the request need another behavior.
  * The body of a redirect is not available, so a send that stops at a redirect has an empty body.
  */
 async function sendHttpRequest(
@@ -270,9 +257,7 @@ async function sendHttpRequest(
 ): Promise<HttpResponsePayload> {
   const url = new URL(request.url)
   const hop: RedirectHop = {method: request.method, url, headers: request.headers, body: multipart ?? request.body}
-  const result: ChainResult = needsOwnRedirects(request)
-    ? await sendRedirectChain(request, hop, context)
-    : await sendWithBrowserRedirects(request, hop, context)
+  const result = await sendRedirectChain(request, hop, context)
   const {response, redirect, redirectTarget} = result
   const {bytes, isTruncated} = response
     ? await readLimitedBody(response, maxBytes)
@@ -293,7 +278,7 @@ async function sendHttpRequest(
     isBinary
   }
   if (redirectTarget !== undefined) payload.redirectTarget = redirectTarget
-  if (result.withheld.length) payload.withheldHeaders = result.withheld
+  if (context.withheld.length) payload.withheldHeaders = context.withheld
   return payload
 }
 
@@ -447,6 +432,7 @@ export function createHttpRequestHandlers(
         sentHeaders ??= headers
       }
 
+      const withheld: WithheldHeaders[] = []
       const timeout = setTimeout(abortTimedOutRequest, REQUEST_TIMEOUT_MS)
       const keepAlive = setInterval(keepRequestAlive, 10000)
       let result: HttpResultMessage
@@ -455,7 +441,8 @@ export function createHttpRequestHandlers(
           signal: controller.signal,
           runWithHeaderRules,
           recordSentHeaders,
-          disabledHeaders: message.request.protocol?.disabledHeaders ?? []
+          disabledHeaders: message.request.protocol?.disabledHeaders ?? [],
+          withheld
         }
         const response = await sendHttpRequest(message.request, context, maxResponseBytes, multipart)
         result = {type: 'response', response}
@@ -463,6 +450,7 @@ export function createHttpRequestHandlers(
         let errorMessage = describeFailure(error, message.request.url, timedOut)
         if (controller.signal.aborted && !timedOut) errorMessage = 'Request canceled.'
         result = {type: 'error', message: errorMessage}
+        if (withheld.length) result.withheldHeaders = withheld
       } finally {
         clearTimeout(timeout)
         clearInterval(keepAlive)

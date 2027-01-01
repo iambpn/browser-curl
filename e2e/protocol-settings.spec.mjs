@@ -135,6 +135,74 @@ async function redirectsOff({extension, api}) {
 }
 test('stops at a redirect and shows its status and target when redirects are off', redirectsOff)
 
+/** Apply every redirect rule to an address with a raw é that is not UTF-8. The other server differs only in its port. */
+async function rawRedirectAddress({extension, api}) {
+  const other = new TestHttpServer()
+  await other.start()
+  try {
+    const panel = await extension.openPanel()
+    await panel.locator('#request-method').selectOption('POST')
+    await click(panel, '#body-tab')
+    await fill(panel, '#request-body', '{"a":1}')
+    await fill(panel, '#request-url', `${api.origin}/redirect-raw?encoding=latin1&to=${other.origin}/echo`)
+    await addEntry(panel, 'headers', 'Cookie', 'session=secret')
+    await addEntry(panel, 'headers', 'Authorization', 'Bearer secret')
+    await addEntry(panel, 'headers', 'X-Custom', 'kept')
+    await click(panel, '#auth-tab')
+    await panel.locator('#auth-type').selectOption('api-key')
+    await fill(panel, '#api-key-name', 'X-Key')
+    await fill(panel, '#api-key-value', 'key-secret')
+    await send(panel)
+    const [first] = takeRequests(api)
+    expect([first.headers.authorization, first.headers.cookie, first.headers['x-key']]).toEqual(['Bearer secret', 'session=secret', 'key-secret'])
+    const [target] = takeRequests(other)
+    expect([target.method, target.url, target.body, target.headers['x-custom']]).toEqual(['GET', '/echo?name=%E9', '', 'kept'])
+    expect([target.headers.authorization, target.headers.cookie, target.headers['x-key']]).toEqual([undefined, undefined, undefined])
+    await expect(panel.locator('#response-note')).toContainText(`Cookie, X-Key, and Authorization were not sent to ${other.origin}`)
+
+    await choose(panel, '#follow-redirects', 'false')
+    await send(panel)
+    await expect(panel.locator('#response-note')).toContainText(`The server redirects to ${other.origin}/echo?name=%E9.`)
+    await choose(panel, '#follow-redirects', '')
+    await fill(panel, '#max-redirects', '0')
+    await sendForError(panel)
+    await expect(panel.locator('#request-error')).toContainText('Stopped after 0 redirects')
+    expect(takeRequests(other)).toEqual([])
+    await fill(panel, '#max-redirects', '')
+    await fill(panel, '#request-url', `${api.origin}/redirect-raw?encoding=utf8&to=${other.origin}/echo`)
+    await send(panel)
+    expect(takeRequests(other).map(({url}) => url)).toEqual(['/echo?name=%C3%A9'])
+  } finally {
+    await other.close()
+  }
+}
+test('applies every redirect rule to an address that is not UTF-8', rawRedirectAddress)
+
+/** Name a missing Authorization header after a return to the first server, and after a failed redirect. */
+async function withheldNotes({extension, api}) {
+  const stopped = new TestHttpServer()
+  await stopped.start()
+  await stopped.close()
+  const panel = await extension.openPanel()
+  const returning = redirectUrl(api, `${api.origin}/echo`).replace(api.origin, otherHost(api))
+  await fill(panel, '#request-url', redirectUrl(api, returning))
+  await addEntry(panel, 'headers', 'Authorization', 'Bearer secret')
+  await send(panel)
+  expect(takeRequests(api).map(({headers}) => headers.authorization)).toEqual(['Bearer secret', undefined, undefined])
+  await expect(panel.locator('#response-note')).toContainText(`Authorization was not sent to ${otherHost(api)}`)
+
+  await fill(panel, '#request-url', redirectUrl(api, `${stopped.origin}/`))
+  await sendForError(panel)
+  const note = `No response received. Authorization was not sent to ${stopped.origin}, because the redirect changed the host, port, or protocol.`
+  await expectText(panel, '#response-note', note)
+  await expect(panel.locator('#request-error')).toContainText(`Could not connect to ${stopped.origin}/.`)
+  await click(panel, '#clear-request')
+  await click(panel, '#show-history')
+  await panel.locator('[data-open-history]').first().click()
+  await expectText(panel, '#response-note', note)
+}
+test('names a missing Authorization header after a returning redirect and after a failed one', withheldNotes)
+
 /** Count the requests that reach the server before the send stops. */
 async function maximumRedirects({extension, api}) {
   const panel = await extension.openPanel()
@@ -312,6 +380,26 @@ async function cancelChain({extension, api}) {
   await expect.poll(() => api.closedResponses.has('/hold/chain')).toBe(true)
 }
 test('cancels a request while it waits after a redirect', cancelChain)
+
+/** Cancel at once while the request waits for an earlier request to the same host. */
+async function cancelWaiting({extension, api}) {
+  const first = await extension.openPanel()
+  await fill(first, '#request-url', `${api.origin}/hold/first`)
+  await click(first, '#send-request')
+  await expect.poll(() => api.held.has('/hold/first')).toBe(true)
+  const second = await extension.openPanel()
+  await click(second, '#clear-request')
+  await fill(second, '#request-url', `${api.origin}/echo`)
+  await click(second, '#send-request')
+  await expectText(second, '#send-request', 'Cancel')
+  await click(second, '#send-request')
+  await expectText(second, '#request-error', 'Request canceled.')
+  expect(api.held.has('/hold/first')).toBe(true)
+  api.release('/hold/first')
+  await expectText(first, '#response-status', '200 OK')
+  expect(takeRequests(api).map(({url}) => url)).toEqual(['/hold/first'])
+}
+test('cancels a request at once while it waits for an earlier one to the same host', cancelWaiting)
 
 /** Restore the settings from the draft, a collection request, and history, also after a browser restart. */
 async function persistence({extension, api}) {

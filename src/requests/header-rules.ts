@@ -47,6 +47,11 @@ interface WebRequestHeader {
   value?: string
 }
 
+/** One response header in a webRequest event. A value that is not UTF-8 arrives as bytes in binaryValue. */
+interface WebResponseHeader extends WebRequestHeader {
+  binaryValue?: ArrayBuffer | number[]
+}
+
 /** The URL patterns that the webRequest listeners watch. The host permissions cover the same sites. */
 const WEB_REQUEST_URLS = ['http://*/*', 'https://*/*']
 
@@ -70,6 +75,32 @@ function toHeaderPairs(headers: WebRequestHeader[] = []): HeaderPair[] {
   return pairs
 }
 
+/** Write each byte outside ASCII as a percent code, as browsers do for the address of a redirect. */
+function percentEncodeBytes(bytes: Iterable<number>): string {
+  let text = ''
+  for (const byte of bytes) {
+    text += byte < 0x80 ? String.fromCharCode(byte) : `%${byte.toString(16).toUpperCase()}`
+  }
+  return text
+}
+
+/** Return the text of a Location header, or undefined when the browser reports no value. */
+type LocationReader = (header: WebResponseHeader) => string | undefined
+
+/** Read a Location header in Chromium, which reports UTF-8 as text and any other encoding as bytes. */
+function chromiumLocation({value, binaryValue}: WebResponseHeader): string | undefined {
+  if (value !== undefined || !binaryValue) return value
+  const bytes = new Uint8Array(binaryValue)
+  return percentEncodeBytes(bytes)
+}
+
+/** Read a Location header in Firefox, which reports each byte as one character. */
+function firefoxLocation({value}: WebResponseHeader): string | undefined {
+  if (value === undefined) return undefined
+  const bytes = Array.from(value, (character) => character.charCodeAt(0))
+  return percentEncodeBytes(bytes)
+}
+
 /** Read the reason text from a status line, such as Found from HTTP/1.1 302 Found. */
 function statusLineText(statusLine: string | undefined): string {
   const match = statusLine?.match(/^\S+ \d+ ?(.*)$/)
@@ -80,16 +111,16 @@ function statusLineText(statusLine: string | undefined): string {
 interface ResponseHeaderDetails {
   statusCode: number
   statusLine?: string
-  responseHeaders?: WebRequestHeader[]
+  responseHeaders?: WebResponseHeader[]
 }
 
 /** Return the redirect that a server response asks for, or undefined for any other response. */
-function serverRedirect(details: ResponseHeaderDetails): ReportedRedirect | undefined {
+function serverRedirect(details: ResponseHeaderDetails, readLocation: LocationReader): ReportedRedirect | undefined {
   if (!isRedirectStatus(details.statusCode)) return undefined
+  const locationHeader = details.responseHeaders?.find(({name}) => name.toLowerCase() === 'location')
+  const location = locationHeader && readLocation(locationHeader)
+  if (location === undefined) return undefined
   const headers = toHeaderPairs(details.responseHeaders)
-  const locationHeader = headers.find(([name]) => name === 'location')
-  if (!locationHeader) return undefined
-  const [, location] = locationHeader
   const statusText = statusLineText(details.statusLine)
   return {status: details.statusCode, statusText, headers, location, isInternal: false}
 }
@@ -162,7 +193,7 @@ export function createChromiumHeaderRuleRunner(): HeaderRuleRunner {
 
   /** Pass a redirect response from the server to the linked request. */
   function recordChromiumRedirect(details: chrome.webRequest.WebResponseHeadersDetails): void {
-    const redirect = serverRedirect(details)
+    const redirect = serverRedirect(details, chromiumLocation)
     if (redirect) pendingByRequestId.get(details.requestId)?.recordRedirect?.(redirect)
   }
 
@@ -352,7 +383,7 @@ export function createFirefoxHeaderRuleRunner(): HeaderRuleRunner {
 
   /** Pass a redirect response from the server to the request that the marker identified. */
   function recordFirefoxRedirect(details: FirefoxResponseDetails): void {
-    const redirect = serverRedirect(details)
+    const redirect = serverRedirect(details, firefoxLocation)
     const marker = markersByRequestId.get(details.requestId)
     if (!redirect || marker === undefined) return
     pendingRequests.get(marker)?.recordRedirect?.(redirect)

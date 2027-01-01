@@ -465,7 +465,8 @@ class SidebarApp {
     } else {
       this.resetResponse()
       this.showError(result.message)
-      this.responseNote.textContent = 'No response received.'
+      const withheldNotes = result.withheldHeaders?.map(withheldHeadersNote) ?? []
+      this.responseNote.textContent = ['No response received.', ...withheldNotes].join(' ')
       this.responseNote.hidden = false
       this.responseEmpty.hidden = true
       this.responseTools.hidden = false

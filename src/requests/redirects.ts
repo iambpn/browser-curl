@@ -1,15 +1,15 @@
 /** Decide how BrowserCurl follows the redirects of a request, and which headers each redirected request sends. */
-import type {HeaderPair, HttpRequestPayload, WithheldHeaders} from './http-messages'
+import type {HeaderPair, WithheldHeaders} from './http-messages'
 import type {ProtocolOptions} from './protocol-settings'
 
-/** The number of redirects that browsers follow. It applies when the request sets no maximum. */
+/**
+ * The number of redirects that browsers follow. It applies when the request sets no maximum,
+ * and it always limits the redirects that the browser makes itself.
+ */
 export const DEFAULT_REDIRECT_LIMIT = 20
 
 /** The statuses that browsers follow when the response has a Location header. */
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
-
-/** Typed headers that the browser does not send in the wanted form after a redirect. */
-const REDIRECT_HEADERS = new Set(['referer', 'user-agent'])
 
 /** Headers that describe the body. They go away together with the body. */
 const BODY_HEADERS = new Set([
@@ -40,18 +40,8 @@ export function isRedirectStatus(status: number): boolean {
   return REDIRECT_STATUSES.has(status)
 }
 
-/**
- * Return true when BrowserCurl must send each redirected request itself, because the browser would send other headers.
- * This applies to typed Referer and User-Agent headers, an API key header, and every setting except URL encoding.
- */
-export function needsOwnRedirects({headers, credentialHeaders, protocol}: HttpRequestPayload): boolean {
-  const {disableUrlEncoding: _unrelated, ...redirectOptions} = protocol ?? {}
-  if (Object.keys(redirectOptions).length || credentialHeaders?.length) return true
-  return headers.some(([name]) => REDIRECT_HEADERS.has(name.trim().toLowerCase()))
-}
-
 /** Return true when both addresses have the same host and port. An upgrade from http to https is also the same server. */
-function isSameServer(from: URL, to: URL): boolean {
+export function isSameServer(from: URL, to: URL): boolean {
   const isDowngrade = from.protocol === 'https:' && to.protocol === 'http:'
   return from.host === to.host && !isDowngrade
 }

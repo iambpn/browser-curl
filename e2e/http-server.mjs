@@ -92,6 +92,12 @@ export class TestHttpServer {
       response.end('redirect body')
       return
     }
+    if (url.pathname === '/redirect-raw') {
+      const name = Buffer.from('é', url.searchParams.get('encoding'))
+      response.writeHead(302, {Location: `${url.searchParams.get('to')}?name=${name.toString('latin1')}`})
+      response.end()
+      return
+    }
     if (url.pathname === '/loop') {
       const count = Number(url.searchParams.get('count') ?? 0)
       response.writeHead(302, {Location: `/loop?count=${count + 1}`})
